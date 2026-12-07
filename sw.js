@@ -1,6 +1,6 @@
 /* 工程相機 Service Worker：讓 APP 可離線開啟（工地收訊差也能拍照、寫日誌）
  * 更新版本時請修改 VERSION，使用者開啟時會出現「有新版本」提示 */
-const VERSION = "ecam-v8";
+const VERSION = "ecam-v9";
 const SHELL = [
   "./",
   "./index.html",

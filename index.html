@@ -292,6 +292,19 @@
         <button class="btn pri block" style="margin-top:10px" id="btnSaveSet">儲存設定</button>
       </div>
       <div class="card">
+        <h2>🔄 案件清單同步（多支手機）</h2>
+        <div class="muted" id="syncInfo">尚未設定</div>
+        <label class="f">同步網址（Apps Script 的 /exec 網址，或直接貼上同事給的邀請連結）</label>
+        <input id="setSyncUrl" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off" spellcheck="false">
+        <label class="f">團隊密碼（至少 6 個字）</label>
+        <input id="setSyncKey" type="password" autocomplete="off">
+        <div class="row" style="margin-top:10px">
+          <button class="btn pri" id="btnSyncSave" style="flex:1">儲存並同步</button>
+          <button class="btn" id="btnSyncInvite">📤 邀請同事</button>
+        </div>
+        <div class="muted" style="font-size:12px;margin-top:6px">兩格都清空再按「儲存並同步」即可停止同步。</div>
+      </div>
+      <div class="card">
         <h2>☁ 備份目的地（模擬）</h2>
         <div class="muted">公司 NAS：<b>\\\\NAS01\工程相機</b>（Synology WebDAV）</div>
         <div class="muted">Google 雲端硬碟：<b>我的雲端硬碟/工程相機備份</b></div>
@@ -368,7 +381,7 @@ const MOCK_POS = [
 ];
 
 // ---------- 狀態 ----------
-const DEFAULT_SETTINGS = { shooter:"張小明", company:"ShenYei", logoText:"SY", lineGroup:"信義A棟工務群組", gps:"P001", fail:10 };
+const DEFAULT_SETTINGS = { shooter:"張小明", company:"ShenYei", logoText:"SY", lineGroup:"信義A棟工務群組", gps:"P001", fail:10, syncUrl:"", syncKey:"" };
 /** 讀取設定並補齊新欄位；舊版範例公司「泰安營造」自動換成 ShenYei */
 function loadSettings(){
   const s={ ...DEFAULT_SETTINGS, ...loadJSON("ecam.settings", DEFAULT_SETTINGS) };
@@ -661,10 +674,138 @@ function nextProjectCode(){
 }
 /** 新增案件：案場中心預設為目前 GPS 位置，之後在附近拍照會自動帶入 */
 function createProject(data){
-  const p={ id:"U"+Date.now().toString(36), code:data.code||nextProjectCode(), name:data.name.trim(),
+  // id 加亂數：多支手機同時離線新增也不會撞號
+  const p={ id:"U"+Date.now().toString(36)+Math.random().toString(36).slice(2,6), code:data.code||nextProjectCode(), name:data.name.trim(),
     lat:data.lat??state.gps?.lat??null, lng:data.lng??state.gps?.lng??null, radius:Number(data.radius)||300,
-    address:data.address||"", owner:data.owner||"" };
-  PROJECTS.push(p); saveProjects(); refreshProjectLists(); return p;
+    address:data.address||"", owner:data.owner||"", updatedAt:Date.now() };
+  PROJECTS.push(p); saveProjects(); refreshProjectLists(); scheduleSync(); return p;
+}
+
+// ---------- 案件清單多手機同步（Google 試算表＋Apps Script） ----------
+// 每次同步把「這支手機的整份清單＋刪除紀錄」送上去，伺服器以最後修改時間為準合併後回傳完整清單。
+const syncSt={ busy:false, again:false, last:null, err:"", timer:null };
+const syncReady=()=>!!(state.settings.syncUrl && state.settings.syncKey);
+const loadTombs=()=>loadJSON("ecam.projTomb",{});           // 已刪除、尚未通知伺服器的案件 {id: 刪除時間}
+const saveTombs=t=>saveJSON("ecam.projTomb",t);
+const PROJ_FIELDS=["id","code","name","lat","lng","radius","address","owner","updatedAt"];
+const cleanProject=r=>Object.fromEntries(PROJ_FIELDS.map(k=>[k, k==="updatedAt"?Number(r[k])||0 : k==="radius"?Number(r[k])||300 : (k==="lat"||k==="lng")?(r[k]===""||r[k]==null?null:Number(r[k])) : String(r[k]??"")]));
+/** 本機修改案件後呼叫：記錄修改時間並排程同步 */
+function touchProject(p){ p.updatedAt=Date.now(); saveProjects(); scheduleSync(); }
+function removeProjectLocal(id){
+  const i=PROJECTS.findIndex(p=>p.id===id); if(i<0) return;
+  PROJECTS.splice(i,1); saveProjects();
+  const t=loadTombs(); t[id]=Date.now(); saveTombs(t); scheduleSync();
+}
+function scheduleSync(ms=800){
+  if(state.testing || !syncReady()) return;
+  clearTimeout(syncSt.timer); syncSt.timer=setTimeout(()=>syncProjects("change"),ms);
+}
+const SYNC_ERR={ bad_key:"團隊密碼不正確", key_not_set:"Apps Script 裡的 TEAM_KEY 還沒改成你們的團隊密碼", bad_json:"資料格式錯誤" };
+/** 套用伺服器回傳的完整清單；回傳有變動的案件數 */
+function applyServerProjects(list){
+  let changed=0;
+  for(const r of list||[]){
+    const loc=projById(r.id), at=Number(r.updatedAt)||0;
+    if(r.deleted){
+      // 別的手機刪除：本機若已有照片／日誌則保留（避免資料找不到案件），也至少留一個案件
+      if(loc && (loc.updatedAt||0)<=at && !projectInUse(r.id) && PROJECTS.length>1){
+        PROJECTS.splice(PROJECTS.indexOf(loc),1); if(getProjectLock()===r.id) setProjectLock(null); changed++; }
+    } else if(!loc){ PROJECTS.push(cleanProject(r)); changed++; }
+    else if((loc.updatedAt||0)<=at){
+      const c=cleanProject(r);
+      if(PROJ_FIELDS.some(k=>String(loc[k]??"")!==String(c[k]??""))){ Object.assign(loc,c); changed++; }
+    }
+  }
+  if(changed){
+    saveProjects(); refreshProjectLists();
+    const cur=$("#selProject").value, lock=getProjectLock();
+    setCurrentProject(projById(cur)?cur:(lock||PROJECTS[0].id), !!lock);
+    if(!projById(cur) && state.gps && !lock) applyGps(state.gps,false); else applyGpsText();
+    drawPreview();
+  }
+  return changed;
+}
+async function syncProjects(reason="manual"){
+  if(!syncReady()){ renderSyncInfo(); return { skipped:true }; }
+  if(!navigator.onLine){ syncSt.err="離線中，恢復網路後會自動同步"; renderSyncInfo(); return { offline:true }; }
+  if(syncSt.busy){ syncSt.again=true; return { busy:true }; }
+  syncSt.busy=true; renderSyncInfo();
+  const tombs=loadTombs(), ctl=new AbortController(), to=setTimeout(()=>ctl.abort(),20000);
+  try{
+    // Content-Type 用 text/plain：屬於「簡單請求」，Apps Script 才不會被 CORS 預檢擋下
+    const res=await fetch(state.settings.syncUrl,{ method:"POST", redirect:"follow", signal:ctl.signal,
+      headers:{ "Content-Type":"text/plain;charset=utf-8" },
+      body:JSON.stringify({ key:state.settings.syncKey, device:state.settings.shooter, projects:PROJECTS,
+        tombstones:Object.entries(tombs).map(([id,updatedAt])=>({id,updatedAt})) }) });
+    let data; try{ data=await res.json(); }catch(_){ throw new Error("回應不是同步資料（請確認網址是 Apps Script 部署的 /exec 網址，且存取權為「任何人」）"); }
+    if(!data.ok) throw new Error(SYNC_ERR[data.error]||data.error||"同步失敗");
+    // 已送出的刪除紀錄由伺服器保存，本機可清掉（同步期間新增的保留）
+    const now=loadTombs(); for(const [id,at] of Object.entries(tombs)) if(now[id]===at) delete now[id]; saveTombs(now);
+    const n=applyServerProjects(data.projects);
+    syncSt.last=new Date(); syncSt.err="";
+    if(n && reason!=="change") toast(`🔄 已從雲端更新 ${n} 個案件`);
+    return { ok:true, changed:n };
+  }catch(e){
+    syncSt.err = e.name==="AbortError" ? "連線逾時，稍後自動重試"
+      : e instanceof TypeError ? "連不到同步網址（請確認網址正確、部署存取權為「任何人」）" : e.message;
+    return { ok:false, error:syncSt.err };
+  }finally{
+    clearTimeout(to); syncSt.busy=false; renderSyncInfo();
+    if(syncSt.again){ syncSt.again=false; scheduleSync(300); }
+  }
+}
+function renderSyncInfo(){
+  const el=$("#syncInfo"); if(!el) return;
+  const pend=Object.keys(loadTombs()).length;
+  el.innerHTML = !syncReady() ? "尚未設定：案件清單只存在這支手機。"
+    : syncSt.busy ? "🔄 同步中…"
+    : syncSt.err ? `<span style="color:var(--err)">⚠ ${esc(syncSt.err)}</span>`
+    : syncSt.last ? `✅ 已同步（${fmtTs(syncSt.last).slice(11)}）・共 ${PROJECTS.length} 個案件${pend?`・${pend} 筆刪除待送出`:""}<br>輸入同一組網址與密碼的手機會共用案件清單。`
+    : "已設定，等待同步…";
+}
+/** 邀請連結：#join= 後面放網址與密碼（# 之後的內容不會傳到伺服器） */
+function makeInviteLink(){
+  const b64=btoa(unescape(encodeURIComponent(JSON.stringify({u:state.settings.syncUrl,k:state.settings.syncKey})))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+  return `${location.origin}${location.pathname}#join=${b64}`;
+}
+function parseInvite(text){
+  const m=String(text||"").match(/#join=([A-Za-z0-9_-]+)/); if(!m) return null;
+  try{ const o=JSON.parse(decodeURIComponent(escape(atob(m[1].replace(/-/g,"+").replace(/_/g,"/"))))); return o.u&&o.k?{url:o.u,key:o.k}:null; }catch(_){ return null; }
+}
+function validSyncUrl(u){ return /^https:\/\/\S+$/.test(u) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//.test(u); }
+function saveSyncSettings(url,key){
+  state.settings.syncUrl=url; state.settings.syncKey=key; saveJSON("ecam.settings",state.settings);
+  syncSt.err=""; syncSt.last=null; loadSettingsForm(); renderSyncInfo();
+}
+function setupSync(){
+  $("#setSyncUrl").addEventListener("input",()=>{ const inv=parseInvite($("#setSyncUrl").value); if(inv){ $("#setSyncUrl").value=inv.url; $("#setSyncKey").value=inv.key; toast("已從邀請連結帶入網址與密碼，按「儲存並同步」"); } });
+  $("#btnSyncSave").onclick=async()=>{
+    const url=$("#setSyncUrl").value.trim(), key=$("#setSyncKey").value.trim();
+    if(!url && !key){ saveSyncSettings("",""); toast("已停止同步，案件清單只存在這支手機"); return; }
+    if(!validSyncUrl(url)){ toast("同步網址需以 https:// 開頭"); return; }
+    if(key.length<6){ toast("團隊密碼至少 6 個字"); return; }
+    saveSyncSettings(url,key);
+    const r=await syncProjects("manual");
+    toast(r.ok?`✅ 同步完成，共 ${PROJECTS.length} 個案件`:`⚠ ${r.error||"同步失敗"}`);
+  };
+  $("#btnSyncInvite").onclick=async()=>{
+    if(!syncReady()){ toast("請先設定同步網址與團隊密碼"); return; }
+    const link=makeInviteLink();
+    try{ if(navigator.share && isTouchDevice()){ await navigator.share({ title:"工程相機：加入案件同步", text:"點開連結即可加入團隊的工程案件清單", url:link }); return; } }catch(_){ return; }
+    try{ await navigator.clipboard.writeText(link); toast("📋 邀請連結已複製，用 LINE 傳給同事"); }
+    catch(_){ prompt("請複製這個邀請連結傳給同事：",link); }
+  };
+  // 開啟邀請連結：詢問是否加入
+  const inv=parseInvite(location.hash);
+  if(inv){
+    history.replaceState(null,"",location.pathname+location.search);
+    if(validSyncUrl(inv.url) && confirm("要加入團隊的「工程案件清單同步」嗎？\n加入後，這支手機的案件會和同事的手機共用。")){
+      saveSyncSettings(inv.url,inv.key); toast("已加入，同步中…");
+    }
+  }
+  document.addEventListener("visibilitychange",()=>{ if(document.visibilityState==="visible") syncProjects("resume"); });
+  setInterval(()=>{ if(document.visibilityState==="visible") syncProjects("poll"); }, 60000);
+  renderSyncInfo();
 }
 const projectInUse = id => state.photos.some(p=>p.projectId===id) || state.logs.some(l=>l.projectId===id);
 /** 重建所有案件選單（拍照頁清單、相簿、日誌、報表），保留各自目前的選擇 */
@@ -715,7 +856,7 @@ function openProjectEditor(id){
       ${isNew?"":`<button class="btn" id="peDel" style="color:var(--err)">刪除</button><button class="btn" id="peSaveAs" style="flex:1">＋ 另存為新案件</button>`}
       <button class="btn pri" id="peSave" style="flex:1">儲存</button>
     </div>
-    <p class="muted" style="font-size:12px;margin:8px 0 0">修改後會記住在這支手機；已拍照片的浮水印不會改變。</p>`;
+    <p class="muted" style="font-size:12px;margin:8px 0 0">${syncReady()?"修改後會同步到團隊所有手機":"修改後會記住在這支手機（到「設定」開啟同步可分享給其他手機）"}；已拍照片的浮水印不會改變。</p>`;
   const read=()=>{
     const d={ code:$("#peCode").value.trim(), name:$("#peName").value.trim(), address:$("#peAddr").value.trim(), owner:$("#peOwner").value.trim(),
       radius:Math.min(3000,Math.max(50,Number($("#peRadius").value)||300)) };
@@ -733,14 +874,14 @@ function openProjectEditor(id){
   $("#peSave").onclick=()=>{
     const d=read(); if(!check(d,isNew?null:id)) return;
     if(isNew){ done(createProject(d),`已新增案件 ${d.code}`); return; }
-    Object.assign(p,d); saveProjects(); done(p,"案件資料已儲存");
+    Object.assign(p,d); touchProject(p); done(p,syncReady()?"案件資料已儲存，同步到其他手機中":"案件資料已儲存");
   };
   $("#peSaveAs")&&($("#peSaveAs").onclick=()=>{ const d=read(); d.code=d.code===p.code?nextProjectCode():d.code; if(!check(d,null)) return; done(createProject(d),`已另存為新案件 ${d.code}`); });
   $("#peDel")&&($("#peDel").onclick=()=>{
     if(projectInUse(id)){ toast("此案件已有照片或日誌，不能刪除"); return; }
     if(PROJECTS.length<=1){ toast("至少要保留一個案件"); return; }
     if(!confirm(`確定刪除案件「${p.name}」？此動作無法復原。`)) return;
-    PROJECTS.splice(PROJECTS.indexOf(p),1); saveProjects();
+    removeProjectLocal(id);
     if(getProjectLock()===id) setProjectLock(null);
     const next=PROJECTS[0]; refreshProjectLists(); setCurrentProject(next.id,false); closeModal(); applyGpsText(); drawPreview(); toast("已刪除案件");
   });
@@ -1166,6 +1307,24 @@ function runSelfTestsInner(){
     const back=$("#selProject").value==="P001" && !localStorage.getItem("ecam.projLock");
     if(keepLock) setProjectLock(keepLock); state.gps=keepGps; setCurrentProject(keepCur,!!keepLock); if(keepGps) applyGps(keepGps,false);
     return (kept&&back) || `kept=${kept} back=${back}`; });
+  t("同步：套用雲端清單（新增／修改／刪除，舊資料不覆蓋）", ()=>{
+    const snap=structuredClone(PROJECTS), cur=$("#selProject").value, lock=localStorage.getItem("ecam.projLock");
+    try{
+      const tmp=createProject({name:"同步刪除測試",lat:1,lng:1}); tmp.updatedAt=100;
+      const p2=projById("P002"); p2.updatedAt=500;
+      const n=applyServerProjects([
+        {id:"P002",code:p2.code,name:"雲端改名",radius:400,updatedAt:1000},
+        {id:"P001",code:"TP2601",name:"舊資料",updatedAt:-1},
+        {id:"ZNEW1",code:"Z01",name:"雲端新增",lat:"",lng:"",radius:300,updatedAt:1000},
+        {id:tmp.id,deleted:true,updatedAt:200}]);
+      return (n===3 && projById("P002").name==="雲端改名" && projById("P001").name!=="舊資料" && projById("ZNEW1")?.lat===null && !projById(tmp.id)) || `n=${n}`;
+    }finally{ PROJECTS.splice(0,PROJECTS.length,...snap); saveProjects(); refreshProjectLists(); setProjectLock(lock); setCurrentProject(cur,!!lock); }
+  });
+  t("同步：邀請連結可還原網址與中文密碼", ()=>{
+    const u=state.settings.syncUrl, k=state.settings.syncKey;
+    state.settings.syncUrl="https://script.google.com/macros/s/AKfy_test/exec"; state.settings.syncKey="SY團隊2026";
+    const inv=parseInvite(makeInviteLink()); state.settings.syncUrl=u; state.settings.syncKey=k;
+    return (inv?.url==="https://script.google.com/macros/s/AKfy_test/exec" && inv.key==="SY團隊2026" && parseInvite("#join=壞掉")===null) || JSON.stringify(inv); });
   t("HTML 跳脫（避免備註注入）", ()=>esc(`<img src=x onerror=alert(1)>`)==="&lt;img src=x onerror=alert(1)&gt;" || "未跳脫");
   t("上傳統計數量 = 照片數 × 2", ()=>{ const s=uploadStats(); return (s.done+s.pending+s.uploading+s.failed===state.photos.length*2) || JSON.stringify(s); });
   t("報表：可產生並含照片", ()=>{ $("#repProject").value="P001"; $("#repDate").value=fmtDate(new Date()); renderReport(); return $("#printArea").querySelectorAll(".pics img").length===photosOf("P001",fmtDate(new Date())).length || "照片數不符"; });
@@ -1221,7 +1380,7 @@ function setupBadgeAvoid(){
   check(); setTimeout(check,1500);   // 標章可能較晚載入
 }
 function setupOffline(){
-  const f=()=>{ $("#offlineBar").classList.toggle("hidden", navigator.onLine); updateSyncState(); if(navigator.onLine) pumpUpload(); };
+  const f=()=>{ $("#offlineBar").classList.toggle("hidden", navigator.onLine); updateSyncState(); if(navigator.onLine){ pumpUpload(); if(state.ready) syncProjects("online"); } };
   window.addEventListener("online",f); window.addEventListener("offline",f); f();
 }
 async function registerSW(){
@@ -1318,6 +1477,7 @@ async function renderStorage(){
 function loadSettingsForm(){
   const s=state.settings; $("#setShooter").value=s.shooter; $("#setCompany").value=s.company; $("#setLogo").value=s.logoText;
   $("#hdrLogo").textContent=s.logoText; $("#hdrLogo").style.fontSize=s.logoText.length>2?"10px":s.logoText.length>1?"13px":""; $("#setLineGroup").value=s.lineGroup; $("#setGps").value=s.gps; $("#setFail").value=s.fail;
+  $("#setSyncUrl").value=s.syncUrl||""; $("#setSyncKey").value=s.syncKey||"";
 }
 async function init(){
   const today=fmtDate(new Date());
@@ -1400,7 +1560,7 @@ async function init(){
   $("#btnInstall").onclick=$("#btnInstallTop").onclick=doInstall;
   $("#btnInstallLater").onclick=()=>{ localStorage.setItem("ecam.installLater","1"); refreshInstallUI(); toast("之後可到「設定」安裝"); };
   $("#btnUpdate").onclick=applyUpdate;
-  setupOffline(); setupBadgeAvoid(); registerSW(); refreshInstallUI(); setupQuick();
+  setupOffline(); setupBadgeAvoid(); registerSW(); refreshInstallUI(); setupQuick(); setupSync();
   setInterval(refreshQuick, 3000);   // 紅點狀態定期更新
 
   updateSyncState(); locate(); drawPreview();
@@ -1408,6 +1568,7 @@ async function init(){
   const tab=new URLSearchParams(location.search).get("tab");
   if(["camera","album","log","report","settings"].includes(tab)) switchTab(tab);
   state.ready=true;
+  syncProjects("start");
 }
 window.addEventListener("DOMContentLoaded", init);
 // 供外部測試使用
