@@ -1,0 +1,1259 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>工程相機 APP 模型</title>
+<!-- 禁止搜尋引擎收錄（內部使用） -->
+<meta name="robots" content="noindex, nofollow, noarchive">
+<!-- PWA：加到手機主畫面 -->
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#1d2430">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="工程相機">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+<style>
+  :root{
+    --bg:#eef1f5; --card:#fff; --ink:#1d2430; --muted:#6b7585; --line:#dde2ea;
+    --pri:#e8762b; --pri-d:#c95f17; --ok:#1f9d55; --warn:#d99a00; --err:#d64545; --line-green:#06c755;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:"Microsoft JhengHei","PingFang TC","Noto Sans TC",sans-serif;background:#cfd6df;color:var(--ink)}
+  .phone{max-width:430px;margin:0 auto;min-height:100vh;background:var(--bg);display:flex;flex-direction:column;position:relative}
+  /* 主畫面全螢幕時避開瀏海與底部手勢條 */
+  header{padding-top:calc(12px + env(safe-area-inset-top))!important}
+  nav{padding-bottom:env(safe-area-inset-bottom)}
+  main{padding-bottom:calc(90px + env(safe-area-inset-bottom))!important}
+  /* 偵測到「Powered by Netlify」標章時，底部選單往上移，標章落在下方留白區 */
+  body.has-badge nav{padding-bottom:calc(var(--badge-h,64px) + env(safe-area-inset-bottom))}
+  body.has-badge main{padding-bottom:calc(90px + var(--badge-h,64px) + env(safe-area-inset-bottom))!important}
+  body.has-badge .toast{bottom:calc(86px + var(--badge-h,64px) + env(safe-area-inset-bottom))}
+  /* ===== 快速功能浮動按鈕（位於底部選單上方右側） ===== */
+  .fab{position:fixed;z-index:6;right:max(16px,calc((100vw - 430px)/2 + 16px));bottom:calc(76px + env(safe-area-inset-bottom));
+    width:56px;height:56px;border-radius:50%;border:0;background:var(--pri);color:#fff;font-size:24px;cursor:pointer;
+    box-shadow:0 4px 12px rgba(232,118,43,.45),0 2px 4px rgba(0,0,0,.2);transition:transform .15s}
+  .fab:active{transform:scale(.92)}
+  .fab .fab-dot{position:absolute;top:4px;right:4px;width:12px;height:12px;border-radius:50%;background:var(--err);border:2px solid #fff}
+  body.has-badge .fab{bottom:calc(76px + var(--badge-h,64px) + env(safe-area-inset-bottom))}
+  body.sheet-on .fab,body.modal-on .fab{display:none}
+  .sheet-mask{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:14;opacity:0;pointer-events:none;transition:opacity .2s}
+  .sheet{position:fixed;left:50%;bottom:0;width:100%;max-width:430px;z-index:15;background:#fff;border-radius:18px 18px 0 0;
+    padding:8px 14px calc(14px + env(safe-area-inset-bottom));transform:translate(-50%,105%);transition:transform .22s ease-out}
+  body.sheet-on .sheet{transform:translate(-50%,0)}
+  body.sheet-on .sheet-mask{opacity:1;pointer-events:auto}
+  .sheet-grip{width:40px;height:4px;border-radius:9px;background:#cfd6df;margin:0 auto 10px}
+  .sheet-title{font-weight:700;font-size:15px;margin-bottom:6px}
+  .sheet-item{display:flex;align-items:center;gap:12px;width:100%;border:0;background:none;padding:11px 6px;border-bottom:1px solid var(--line);
+    cursor:pointer;text-align:left;font-family:inherit;color:var(--ink)}
+  .sheet-item:active{background:#f3f5f8}
+  .si-ic{font-size:24px;width:40px;height:40px;border-radius:12px;background:#fff3e6;display:grid;place-items:center;flex:none}
+  .si-txt{display:flex;flex-direction:column}.si-txt b{font-size:15px}.si-txt small{color:var(--muted);font-size:12px;margin-top:2px}
+  @media print{ .fab,.sheet,.sheet-mask{display:none!important} }
+  .pwa-bar{background:#fff3e6;border-bottom:1px solid #f3c9a6;padding:8px 12px;font-size:13px;display:flex;gap:8px;align-items:center}
+  .pwa-bar.off{background:#fde8e8;border-color:#f0b4b4}
+  .pwa-bar span{flex:1}
+  header{background:var(--ink);color:#fff;padding:12px 16px;display:flex;align-items:center;gap:10px;position:sticky;top:0;z-index:5}
+  header .logo{width:30px;height:30px;border-radius:8px;background:var(--pri);display:grid;place-items:center;font-weight:700}
+  header h1{font-size:17px;margin:0;flex:1}
+  header .sync{font-size:12px;opacity:.85}
+  main{flex:1;padding:12px 12px 90px}
+  nav{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:100%;max-width:430px;background:#fff;border-top:1px solid var(--line);display:flex;z-index:5}
+  nav button{flex:1;border:0;background:none;padding:8px 0 10px;font-size:12px;color:var(--muted);cursor:pointer;font-family:inherit}
+  nav button .ic{display:block;font-size:20px;line-height:24px}
+  nav button.on{color:var(--pri);font-weight:700}
+  .card{background:var(--card);border-radius:14px;padding:14px;margin-bottom:12px;box-shadow:0 1px 2px rgba(0,0,0,.05)}
+  .card h2{font-size:15px;margin:0 0 10px;display:flex;align-items:center;gap:6px}
+  .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .muted{color:var(--muted);font-size:13px}
+  label.f{display:block;font-size:12px;color:var(--muted);margin:8px 0 4px}
+  select,input,textarea{width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:10px;font-size:14px;font-family:inherit;background:#fff}
+  textarea{min-height:220px;line-height:1.6}
+  .btn{border:0;border-radius:10px;padding:10px 14px;font-size:14px;cursor:pointer;font-family:inherit;background:#e5e9f0;color:var(--ink)}
+  .btn.pri{background:var(--pri);color:#fff}
+  .btn.ok{background:var(--ok);color:#fff}
+  .btn.line{background:var(--line-green);color:#fff}
+  .btn.sm{padding:6px 10px;font-size:12px}
+  .btn:disabled{opacity:.45;cursor:not-allowed}
+  .btn.block{width:100%}
+  .shutter{width:74px;height:74px;border-radius:50%;border:5px solid #fff;background:var(--pri);box-shadow:0 0 0 3px var(--pri);cursor:pointer;margin:6px auto;display:block}
+  .viewfinder{position:relative;border-radius:12px;overflow:hidden;background:#222;aspect-ratio:4/3}
+  .viewfinder canvas,.viewfinder img{width:100%;height:100%;object-fit:cover;display:block}
+  .vf-tag{position:absolute;left:8px;top:8px;background:rgba(0,0,0,.55);color:#fff;font-size:12px;padding:4px 8px;border-radius:8px}
+  .badge{display:inline-block;font-size:11px;padding:2px 8px;border-radius:99px;background:#e5e9f0;color:var(--ink)}
+  .b-ok{background:#d8f3e3;color:#11713b}.b-warn{background:#fff2cc;color:#8a6200}.b-err{background:#fde0e0;color:#a32121}.b-info{background:#dde9ff;color:#1f4fa8}
+  .gps{display:flex;gap:10px;align-items:flex-start}
+  .gps .dot{width:10px;height:10px;border-radius:50%;margin-top:5px;flex:none}
+  .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+  .thumb{position:relative;border-radius:8px;overflow:hidden;cursor:pointer;aspect-ratio:1;background:#ccc}
+  .thumb img{width:100%;height:100%;object-fit:cover}
+  .thumb .st{position:absolute;bottom:3px;right:3px;display:flex;gap:2px}
+  .thumb .st i{font-style:normal;font-size:9px;padding:1px 4px;border-radius:4px;color:#fff}
+  .tree{font-family:Consolas,monospace;font-size:12px;background:#f6f8fb;border-radius:8px;padding:8px;white-space:pre;overflow:auto;max-height:200px}
+  .modal{position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;align-items:center;justify-content:center;z-index:20;padding:12px}
+  .modal.on{display:flex}
+  .modal .box{background:#fff;border-radius:14px;max-width:420px;width:100%;max-height:92vh;overflow:auto;padding:14px}
+  .seg{display:flex;background:#e5e9f0;border-radius:10px;padding:3px;gap:3px}
+  .seg button{flex:1;border:0;background:none;padding:6px;border-radius:8px;font-family:inherit;cursor:pointer;font-size:13px}
+  .seg button.on{background:#fff;font-weight:700;box-shadow:0 1px 2px rgba(0,0,0,.1)}
+  .compare{position:relative;aspect-ratio:4/3;border-radius:10px;overflow:hidden;background:#333}
+  .compare img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+  .compare .top{clip-path:inset(0 50% 0 0)}
+  .compare .lbl{position:absolute;top:6px;font-size:11px;background:rgba(0,0,0,.6);color:#fff;padding:2px 6px;border-radius:6px}
+  .stages{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;text-align:center;font-size:12px}
+  .stages img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:6px}
+  .stages .empty{aspect-ratio:4/3;border:1px dashed #aab;border-radius:6px;display:grid;place-items:center;color:var(--muted)}
+  .chat{background:#8ca6c6;border-radius:12px;padding:10px;max-height:340px;overflow:auto}
+  .msg{background:#fff;border-radius:12px;padding:8px 10px;margin:6px 0;font-size:13px;white-space:pre-wrap;max-width:88%}
+  .msg .who{font-size:11px;color:#06a046;font-weight:700}
+  .msg .t{font-size:10px;color:var(--muted);text-align:right}
+  .toast{position:fixed;left:50%;bottom:86px;transform:translateX(-50%);background:rgba(20,24,30,.92);color:#fff;padding:9px 16px;border-radius:99px;font-size:13px;z-index:30;opacity:0;transition:.25s;pointer-events:none;max-width:90%}
+  .toast.on{opacity:1}
+  .bar{height:6px;background:#e5e9f0;border-radius:99px;overflow:hidden}
+  .bar>div{height:100%;background:var(--ok);width:0;transition:width .2s}
+  table.r{width:100%;border-collapse:collapse;font-size:12px}
+  table.r th,table.r td{border:1px solid #999;padding:5px 6px;text-align:left;vertical-align:top}
+  table.r th{background:#f0f0f0;width:96px;white-space:nowrap}
+  .report{background:#fff;padding:14px;border-radius:10px;font-size:12px}
+  .report h3{text-align:center;margin:0 0 4px;font-size:17px}
+  .report .pics{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:8px}
+  .report .pics figure{margin:0}.report .pics img{width:100%;border:1px solid #ccc}
+  .report .pics figcaption{font-size:10px;color:#444}
+  /* 施工日誌表單（依參考圖樣式） */
+  .logform label.f{font-size:14px;font-weight:700;color:var(--ink);margin:14px 0 6px}
+  .logform textarea{min-height:96px}
+  .logform select{border-radius:99px}
+  .logform input[type=date]{text-align:center}
+  .btn-o{border:1.5px solid var(--ink);background:#fff;border-radius:4px;padding:7px 12px;font-size:13px;font-weight:700;cursor:pointer}
+  .btn-dark{border:0;background:#111;color:#fff;border-radius:4px;padding:13px 0;width:56%;font-size:15px;font-weight:700;cursor:pointer;font-family:inherit;flex:none}
+  .btn-dark:disabled{opacity:.4;cursor:not-allowed}
+  .strip{display:flex;gap:6px;overflow-x:auto;margin-top:8px}
+  .strip img{width:72px;height:54px;object-fit:cover;border-radius:4px;flex:none;cursor:pointer}
+  .test-row{font-size:12px;padding:3px 0;border-bottom:1px dashed var(--line)}
+  .hidden{display:none!important}
+  /* ===== 列印預覽（A4 模擬） ===== */
+  .modal .box.wide{max-width:900px;padding:0;display:flex;flex-direction:column;overflow:hidden;height:92vh}
+  .pv-bar{padding:10px 12px;border-bottom:1px solid var(--line);background:#f6f8fb}
+  .pv-bar .row{gap:6px}
+  .pv-bar select{width:auto;padding:5px 8px;font-size:13px;border-radius:8px}
+  .pv-bar label.ck{font-size:13px;display:flex;align-items:center;gap:4px;white-space:nowrap}
+  .pv-bar label.ck input{width:auto}
+  .pv-scroll{flex:1;overflow:auto;background:#7d8590;padding:14px 0}
+  .pv-holder{position:relative;margin:0 auto}
+  .pv-page{position:absolute;left:0;top:0;width:794px;background:#fff;transform-origin:0 0;box-shadow:0 2px 10px rgba(0,0,0,.35)}
+  .pv-page .report{padding:45px;border-radius:0;font-size:12px}   /* 45px ≈ 12mm 頁邊距；字級與列印相同 */
+  .pv-cut{position:absolute;left:0;right:0;border-top:2px dashed #e8762b;pointer-events:none}
+  .pv-cut span{position:absolute;right:4px;top:-20px;background:#e8762b;color:#fff;font-size:11px;padding:1px 6px;border-radius:4px}
+  .report figure{break-inside:avoid;page-break-inside:avoid}
+  .report table.r tr{break-inside:avoid}
+  @page{size:A4;margin:12mm}
+  @media print{
+    html,body{background:#fff!important}
+    body{margin:0}
+    header,nav,.pwa-bar,.toast,.modal,#tab-report>.card,#nl-badge-frame{display:none!important}
+    main>section:not(#tab-report){display:none!important}
+    #tab-report{display:block!important}
+    .phone{max-width:none;min-height:0;background:#fff}
+    main{padding:0!important}
+    #printArea{display:block!important;padding:0}
+    .report{padding:0;border-radius:0;font-size:12px}
+  }
+</style>
+</head>
+<body>
+<div class="phone">
+  <header>
+    <div class="logo" id="hdrLogo">SY</div>
+    <h1>工程相機 <span style="font-weight:400;font-size:12px;opacity:.7">模型・假資料</span></h1>
+    <div class="sync" id="syncState">☁ 同步中…</div>
+  </header>
+  <div class="pwa-bar off hidden" id="offlineBar"><span>📴 目前離線：照片照常存在手機，恢復網路後自動上傳</span></div>
+  <div class="pwa-bar hidden" id="updateBar"><span>🔄 有新版本可用</span><button class="btn sm pri" id="btnUpdate">立即更新</button></div>
+  <div class="pwa-bar hidden" id="installBar"><span>📲 加到主畫面，像 APP 一樣使用（可離線）</span><button class="btn sm pri" id="btnInstallTop">安裝</button><button class="btn sm" id="btnInstallLater">稍後</button></div>
+
+  <main>
+    <!-- ===== 拍照 ===== -->
+    <section id="tab-camera">
+      <div class="card">
+        <h2>📍 GPS 定位・自動帶入案件</h2>
+        <div class="gps">
+          <span class="dot" id="gpsDot" style="background:#aaa"></span>
+          <div style="flex:1">
+            <div id="gpsProject" style="font-weight:700">定位中…</div>
+            <div class="muted" id="gpsInfo">—</div>
+          </div>
+          <button class="btn sm" id="btnLocate">重新定位</button>
+        </div>
+        <label class="f">工程案件（可手動修改）</label>
+        <select id="selProject"></select>
+        <div class="row" style="margin-top:4px">
+          <div style="flex:1"><label class="f">工項</label><select id="selItem"></select></div>
+          <div style="flex:1"><label class="f">階段</label><select id="selStage"></select></div>
+        </div>
+        <label class="f">備註</label>
+        <input id="inpNote" placeholder="例：B1 柱筋綁紮完成，待查驗">
+      </div>
+
+      <div class="card">
+        <div class="viewfinder" id="vf">
+          <canvas id="vfCanvas" width="960" height="720"></canvas>
+          <span class="vf-tag" id="vfTag">預覽（浮水印版）</span>
+        </div>
+        <button class="shutter" id="btnShutter" title="模擬拍照"></button>
+        <div class="row" style="justify-content:center">
+          <label class="btn sm">📷 使用手機相機/選擇照片<input type="file" id="fileInput" accept="image/*" capture="environment" hidden></label>
+        </div>
+        <p class="muted" style="text-align:center;margin:8px 0 0">每次拍攝同時保存「原圖」與「浮水印版」兩張</p>
+      </div>
+    </section>
+
+    <!-- ===== 相簿 ===== -->
+    <section id="tab-album" class="hidden">
+      <div class="card">
+        <div class="row">
+          <select id="albProject" style="flex:2"></select>
+          <input type="date" id="albDate" style="flex:1.4">
+        </div>
+        <div class="seg" style="margin-top:8px" id="albMode">
+          <button data-m="grid" class="on">照片</button><button data-m="tree">分類目錄</button><button data-m="compare">前後對照</button><button data-m="upload">上傳佇列</button>
+        </div>
+      </div>
+      <div id="albBody"></div>
+    </section>
+
+    <!-- ===== 日誌 ===== -->
+    <section id="tab-log" class="hidden">
+      <div class="card logform">
+        <h2 style="font-size:20px">施工日誌</h2>
+        <label class="f">工程案件</label><select id="logProject"></select>
+        <label class="f">日期</label><input type="date" id="logDate">
+        <label class="f">天氣</label>
+        <select id="logWeather"><option>晴</option><option>多雲</option><option>陰</option><option>雨</option><option>颱風</option></select>
+        <label class="f">出工（每行：工種 人數）</label>
+        <textarea id="logManpower" rows="4" placeholder="鋼筋工 8&#10;模板工 6&#10;水電 3"></textarea>
+        <div class="muted" id="logManTotal" style="margin-top:4px">合計 0 人</div>
+        <label class="f">機具</label><input id="logEquip" placeholder="例：吊車 1、挖土機 1">
+        <label class="f">今日完成項目</label><textarea id="logDone" rows="4"></textarea>
+        <label class="f">異常與待處理</label><textarea id="logIssues" rows="4"></textarea>
+        <div class="row" style="justify-content:space-between;margin-top:12px">
+          <b style="font-size:14px" id="logPhotoCount">照片（0 張）</b>
+          <label class="btn-o" id="logPhotoBtn">拍照／選照片<input type="file" id="logFile" accept="image/*" capture="environment" multiple hidden></label>
+        </div>
+        <div class="strip" id="logStrip"></div>
+        <button class="btn block" style="margin-top:10px" id="btnGenLog">✨ AI 依當日照片填入「完成項目／異常」</button>
+        <div class="row" style="margin-top:12px;flex-wrap:nowrap">
+          <button class="btn-dark" id="btnSaveLog">儲存日誌</button>
+          <span class="muted" id="logStatusText" style="flex:1">這天還沒有日誌</span>
+        </div>
+        <div class="row" id="logActions" style="margin-top:8px"></div>
+      </div>
+      <div class="card">
+        <h2><span style="color:var(--line-green)">●</span> LINE 群組推播紀錄</h2>
+        <div class="chat" id="lineChat"><div class="muted" style="color:#fff">尚無推播</div></div>
+      </div>
+    </section>
+
+    <!-- ===== 報表 ===== -->
+    <section id="tab-report" class="hidden">
+      <div class="card">
+        <h2>📄 每日工程報表（PDF 工作日誌）</h2>
+        <div class="row">
+          <select id="repProject" style="flex:2"></select>
+          <input type="date" id="repDate" style="flex:1.4">
+        </div>
+        <div class="row" style="margin-top:10px">
+          <button class="btn pri" id="btnPdf" style="flex:1">👁 預覽並輸出 PDF</button>
+          <button class="btn" id="btnExport" style="flex:1">📦 一鍵匯出查驗資料</button>
+        </div>
+        <p class="muted" style="margin:8px 0 0">先預覽 A4 版面、調整照片版本與排版，確認後再列印或另存 PDF。</p>
+      </div>
+      <div id="printArea"></div>
+    </section>
+
+    <!-- ===== 設定 ===== -->
+    <section id="tab-settings" class="hidden">
+      <div class="card">
+        <h2>⚙ 基本設定</h2>
+        <label class="f">拍攝者</label><input id="setShooter">
+        <label class="f">公司名稱（浮水印、報表）</label><input id="setCompany">
+        <label class="f">Logo 文字（圓形標誌內，建議 1～3 字）</label><input id="setLogo" maxlength="4">
+        <label class="f">LINE 群組名稱</label><input id="setLineGroup">
+        <label class="f">GPS 來源</label>
+        <select id="setGps"></select>
+        <label class="f">上傳失敗率模擬（%）</label><input type="number" id="setFail" min="0" max="100">
+        <button class="btn pri block" style="margin-top:10px" id="btnSaveSet">儲存設定</button>
+      </div>
+      <div class="card">
+        <h2>☁ 備份目的地（模擬）</h2>
+        <div class="muted">公司 NAS：<b>\\\\NAS01\工程相機</b>（Synology WebDAV）</div>
+        <div class="muted">Google 雲端硬碟：<b>我的雲端硬碟/工程相機備份</b></div>
+      </div>
+      <div class="card">
+        <h2>📲 安裝到主畫面</h2>
+        <div id="installInfo" class="muted">檢查中…</div>
+        <button class="btn pri block" style="margin-top:10px" id="btnInstall">加到主畫面</button>
+      </div>
+      <div class="card">
+        <h2>📱 手機儲存空間</h2>
+        <div id="storageInfo" class="muted">計算中…</div>
+        <button class="btn block" style="margin-top:10px;color:var(--err)" id="btnReset">清除手機內全部資料（重建範例資料）</button>
+      </div>
+      <div class="card">
+        <h2>🧪 自我檢查測試</h2>
+        <button class="btn block" id="btnTest">執行全部測試</button>
+        <div id="testOut" style="margin-top:8px"></div>
+      </div>
+    </section>
+  </main>
+
+  <nav id="nav">
+    <button data-t="camera" class="on"><span class="ic">📷</span>拍照</button>
+    <button data-t="album"><span class="ic">🖼</span>相簿</button>
+    <button data-t="log"><span class="ic">📝</span>日誌</button>
+    <button data-t="report"><span class="ic">📄</span>報表</button>
+    <button data-t="settings"><span class="ic">⚙</span>設定</button>
+  </nav>
+</div>
+
+<div class="modal" id="modal"><div class="box" id="modalBox"></div></div>
+<!-- 快速功能：浮動按鈕＋選單 -->
+<button class="fab" id="fab" aria-label="快速功能" title="快速功能"><span class="fab-ic">⚡</span><i class="fab-dot hidden" id="fabDot"></i></button>
+<div class="sheet-mask" id="sheetMask"></div>
+<div class="sheet" id="sheet" role="dialog" aria-label="快速功能">
+  <div class="sheet-grip"></div>
+  <div class="sheet-title">快速功能 <span class="muted" id="sheetProj"></span></div>
+  <button class="sheet-item" data-act="shoot"><span class="si-ic">📷</span><span class="si-txt"><b>快速拍照</b><small id="qaShootSub">開啟相機，自動帶入目前案件</small></span></button>
+  <button class="sheet-item" data-act="log"><span class="si-ic">📝</span><span class="si-txt"><b>寫今天的施工日誌</b><small id="qaLogSub">—</small></span></button>
+  <button class="sheet-item" data-act="report"><span class="si-ic">📄</span><span class="si-txt"><b>預覽今日報表</b><small id="qaRepSub">A4 預覽後可列印／另存 PDF</small></span></button>
+  <button class="sheet-item" data-act="upload"><span class="si-ic">☁</span><span class="si-txt"><b>上傳狀態</b><small id="qaUpSub">—</small></span></button>
+  <button class="btn block" id="sheetClose" style="margin-top:8px">取消</button>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+"use strict";
+/* ============================================================
+ * 工程相機 APP 模型（單檔、全部假資料）
+ * ============================================================ */
+
+// ---------- 假資料：工程案件 ----------
+const PROJECTS = [
+  { id:"P001", code:"TP2601", name:"信義區A棟住宅新建工程", lat:25.0330, lng:121.5654, radius:300, address:"台北市信義區松仁路 100 號", owner:"王主任" },
+  { id:"P002", code:"TP2602", name:"內湖科技園區廠辦增建", lat:25.0790, lng:121.5750, radius:400, address:"台北市內湖區瑞光路 500 號", owner:"林工程師" },
+  { id:"P003", code:"NT2603", name:"板橋國小校舍耐震補強", lat:25.0143, lng:121.4628, radius:250, address:"新北市板橋區文化路一段 50 號", owner:"陳監工" },
+];
+const ITEMS  = ["基礎開挖","鋼筋綁紮","模板組立","混凝土澆置","機電配管","外牆施作"];
+const STAGES = ["施工前","施工中","施工後"];
+// 模擬 GPS 位置（含一個不在任何案場內的位置）
+const MOCK_POS = [
+  { key:"real", label:"使用裝置真實 GPS（失敗時改用信義案場）" },
+  { key:"P001", label:"模擬：信義案場內", lat:25.0335, lng:121.5650 },
+  { key:"P002", label:"模擬：內湖案場內", lat:25.0786, lng:121.5755 },
+  { key:"P003", label:"模擬：板橋案場內", lat:25.0141, lng:121.4631 },
+  { key:"none", label:"模擬：台北車站（不在案場內）", lat:25.0478, lng:121.5170 },
+];
+
+// ---------- 狀態 ----------
+const DEFAULT_SETTINGS = { shooter:"張小明", company:"ShenYei", logoText:"SY", lineGroup:"信義A棟工務群組", gps:"P001", fail:10 };
+/** 讀取設定並補齊新欄位；舊版範例公司「泰安營造」自動換成 ShenYei */
+function loadSettings(){
+  const s={ ...DEFAULT_SETTINGS, ...loadJSON("ecam.settings", DEFAULT_SETTINGS) };
+  if(s.company==="泰安營造股份有限公司"){ s.company=DEFAULT_SETTINGS.company; s.logoText=DEFAULT_SETTINGS.logoText; }
+  if(!s.logoText) s.logoText=DEFAULT_SETTINGS.logoText;
+  return s;
+}
+const state = {
+  settings: loadSettings(),
+  photos: [],          // {id,projectId,item,stage,time,shooter,lat,lng,note,rawUrl,wmUrl,upload:{nas,gdrive}}
+  // 日誌：{id,projectId,date,weather,manpower,equipment,done,issues,status,savedAt,reviewer,approvedAt,pushed}（v2 改為欄位式）
+  logs: loadJSON("ecam.logs.v2", []),
+  lineMsgs: loadJSON("ecam.line.v2", []),
+  gps: null,           // {lat,lng,acc,source}
+  albumMode: "grid",
+  seq: 1,
+};
+function loadJSON(k, def){ try{ const v = JSON.parse(localStorage.getItem(k)); return v ?? structuredClone(def); }catch(e){ return structuredClone(def); } }
+function saveJSON(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){ console.warn("儲存失敗", e); } }
+function persist(){ saveJSON("ecam.logs.v2", state.logs); saveJSON("ecam.line.v2", state.lineMsgs); }
+
+// ---------- 工具函式 ----------
+const $ = s => document.querySelector(s);
+const pad = n => String(n).padStart(2,"0");
+const fmtDate = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+const fmtTs = d => `${d.getFullYear()}/${pad(d.getMonth()+1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+const fmtCompact = d => `${d.getFullYear()}${pad(d.getMonth()+1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+const projById = id => PROJECTS.find(p => p.id === id);
+function toast(msg){ if(state.testing) return;   // 自我測試期間不顯示提示
+  const t=$("#toast"); t.textContent=msg; t.classList.add("on"); clearTimeout(t._h); t._h=setTimeout(()=>t.classList.remove("on"),2200); }
+
+/** 兩點距離（公尺，Haversine） */
+function distanceM(lat1,lng1,lat2,lng2){
+  const R=6371000, rad=x=>x*Math.PI/180;
+  const dLat=rad(lat2-lat1), dLng=rad(lng2-lng1);
+  const a=Math.sin(dLat/2)**2+Math.cos(rad(lat1))*Math.cos(rad(lat2))*Math.sin(dLng/2)**2;
+  return 2*R*Math.asin(Math.sqrt(a));
+}
+/** 依座標比對案件：回傳 {project(在範圍內才有), nearest, dist} */
+function matchProject(lat,lng){
+  let nearest=null, dist=Infinity;
+  for(const p of PROJECTS){ const d=distanceM(lat,lng,p.lat,p.lng); if(d<dist){dist=d;nearest=p;} }
+  return { project: dist<=nearest.radius ? nearest : null, nearest, dist };
+}
+/** 自動分類路徑 */
+function buildPath(photo, kind){
+  const p=projById(photo.projectId), d=new Date(photo.time);
+  // 檔名加入照片編號，避免同一秒連拍同工項時檔名重複而互相覆蓋
+  const file=`${p.code}_${fmtCompact(d)}_${photo.id}_${photo.item}_${photo.stage}${kind==="浮水印"?"_WM":""}.jpg`;
+  return `/工程相機/${p.code}_${p.name}/${fmtDate(d)}/${photo.item}/${photo.stage}/${kind}/${file}`;
+}
+
+// ---------- 影像：假場景 + 浮水印 ----------
+function rng(seed){ let s=seed>>>0||1; return ()=>((s=Math.imul(s^(s>>>15),2246822507)^Math.imul(s^(s>>>13),3266489909))>>>0)/4294967296; }
+/** 繪製模擬工地照片 */
+function drawScene(ctx,w,h,seed,item){
+  const r=rng(seed);
+  const sky=ctx.createLinearGradient(0,0,0,h*0.55);
+  sky.addColorStop(0,`hsl(${200+r()*20},60%,${55+r()*15}%)`); sky.addColorStop(1,"#dfe9f2");
+  ctx.fillStyle=sky; ctx.fillRect(0,0,w,h);
+  ctx.fillStyle=`hsl(30,${20+r()*20}%,${35+r()*10}%)`; ctx.fillRect(0,h*0.55,w,h*0.45);
+  // 建物骨架
+  const bx=w*(0.15+r()*0.2), bw=w*(0.4+r()*0.2), floors=3+Math.floor(r()*5), fh=h*0.08;
+  ctx.fillStyle="#9aa3ad"; ctx.fillRect(bx,h*0.55-floors*fh,bw,floors*fh);
+  ctx.strokeStyle="#5d6670"; ctx.lineWidth=4;
+  for(let i=0;i<=floors;i++){ ctx.beginPath(); ctx.moveTo(bx,h*0.55-i*fh); ctx.lineTo(bx+bw,h*0.55-i*fh); ctx.stroke(); }
+  for(let x=bx;x<=bx+bw;x+=bw/6){ ctx.beginPath(); ctx.moveTo(x,h*0.55); ctx.lineTo(x,h*0.55-floors*fh); ctx.stroke(); }
+  // 塔吊
+  ctx.strokeStyle="#f2b705"; ctx.lineWidth=8; const cx=bx+bw+w*0.08;
+  ctx.beginPath(); ctx.moveTo(cx,h*0.55); ctx.lineTo(cx,h*0.08); ctx.lineTo(cx-w*0.35,h*0.08); ctx.moveTo(cx,h*0.08); ctx.lineTo(cx+w*0.12,h*0.08); ctx.stroke();
+  // 鋼筋/材料堆
+  ctx.strokeStyle="#7a3f1d"; ctx.lineWidth=3;
+  for(let i=0;i<14;i++){ const y=h*(0.7+r()*0.2), x=w*r()*0.9; ctx.beginPath(); ctx.moveTo(x,y); ctx.lineTo(x+w*0.12,y-h*0.02); ctx.stroke(); }
+  ctx.fillStyle="rgba(255,255,255,.85)"; ctx.font=`bold ${Math.round(h*0.045)}px sans-serif`;
+  ctx.fillText(item||"",w*0.04,h*0.95);
+}
+/** 加上浮水印：時間、拍攝者、案件、GPS、公司 Logo */
+function drawWatermark(ctx,w,h,info){
+  const bh=h*0.2;
+  ctx.fillStyle="rgba(0,0,0,.55)"; ctx.fillRect(0,h-bh,w,bh);
+  // Logo
+  const lr=bh*0.34, lx=w-lr-w*0.03, ly=h-bh/2;
+  ctx.fillStyle="#e8762b"; ctx.beginPath(); ctx.arc(lx,ly,lr,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle="#fff"; ctx.textAlign="center"; ctx.textBaseline="middle";
+  // Logo 文字（例：SY）：依字數自動縮小，限制在圓形內
+  const logo=(info.logoText||info.company||"?").slice(0,4);
+  let fs0=Math.round(lr*1.1);
+  ctx.font=`bold ${fs0}px "Microsoft JhengHei",sans-serif`;
+  const tw=ctx.measureText(logo).width;
+  if(tw>lr*1.5){ fs0=Math.floor(fs0*lr*1.5/tw); ctx.font=`bold ${fs0}px "Microsoft JhengHei",sans-serif`; }
+  ctx.fillText(logo,lx,ly+1);
+  ctx.font=`${Math.round(h*0.022)}px "Microsoft JhengHei",sans-serif`; ctx.fillText(info.company,lx,h-bh*0.07);
+  // 文字
+  ctx.textAlign="left"; ctx.textBaseline="alphabetic";
+  const fs=Math.round(h*0.033), x=w*0.03; let y=h-bh+fs*1.3;
+  ctx.font=`bold ${fs}px "Microsoft JhengHei",sans-serif`; ctx.fillText(info.projectName,x,y);
+  ctx.font=`${Math.round(fs*0.85)}px "Microsoft JhengHei",sans-serif`;
+  y+=fs*1.25; ctx.fillText(`🕒 ${info.time}　👷 ${info.shooter}`,x,y);
+  y+=fs*1.15; ctx.fillText(`🔧 ${info.item}／${info.stage}　📍 ${info.lat.toFixed(5)}, ${info.lng.toFixed(5)}`,x,y);
+  if(info.note){ y+=fs*1.15; ctx.fillText(`📝 ${info.note}`.slice(0,40),x,y); }
+}
+/** 由來源（假場景 seed 或真實影像）產生原圖 + 浮水印圖 */
+function renderPair(src, info, W=960, H=720){
+  const c=document.createElement("canvas"); c.width=W; c.height=H; const ctx=c.getContext("2d");
+  if(src.image){ // 真實照片：cover 方式裁切
+    const im=src.image, s=Math.max(W/im.width,H/im.height), dw=im.width*s, dh=im.height*s;
+    ctx.drawImage(im,(W-dw)/2,(H-dh)/2,dw,dh);
+  } else drawScene(ctx,W,H,src.seed,info.item);
+  const rawUrl=c.toDataURL("image/jpeg",0.8);
+  drawWatermark(ctx,W,H,info);
+  const wmUrl=c.toDataURL("image/jpeg",0.8);
+  return { rawUrl, wmUrl };
+}
+
+// ---------- 手機本機儲存（IndexedDB）：照片重新整理、關閉 APP 後仍保留 ----------
+const DB_NAME="ecam", DB_VER=1, STORE="photos";
+let _dbP=null;
+function openDB(){
+  return _dbP ||= new Promise((res,rej)=>{
+    if(!("indexedDB" in window)) return rej(new Error("此瀏覽器不支援 IndexedDB"));
+    const r=indexedDB.open(DB_NAME,DB_VER);
+    r.onupgradeneeded=()=>{ if(!r.result.objectStoreNames.contains(STORE)) r.result.createObjectStore(STORE,{keyPath:"id"}); };
+    r.onsuccess=()=>res(r.result); r.onerror=()=>rej(r.error);
+  });
+}
+async function idb(mode, fn){
+  const db=await openDB();
+  return new Promise((res,rej)=>{
+    const tx=db.transaction(STORE,mode), req=fn(tx.objectStore(STORE));
+    tx.oncomplete=()=>res(req?.result); tx.onerror=()=>rej(tx.error); tx.onabort=()=>rej(tx.error||new Error("交易中止"));
+  });
+}
+/** 寫入資料庫的欄位（上傳進度為暫態，不存） */
+const toRecord=ph=>({ id:ph.id, projectId:ph.projectId, item:ph.item, stage:ph.stage, time:ph.time, shooter:ph.shooter, lat:ph.lat, lng:ph.lng,
+  note:ph.note, rawUrl:ph.rawUrl, wmUrl:ph.wmUrl, upload:{...ph.upload} });
+let _saveErrShown=false;
+function savePhoto(ph){
+  return idb("readwrite",st=>st.put(toRecord(ph))).then(()=>{ ph.saved=true; })
+    .catch(e=>{ ph.saved=false; console.error("照片儲存失敗",e);
+      if(!_saveErrShown){ _saveErrShown=true; toast(`⚠ 照片無法存到手機（${e.name==="QuotaExceededError"?"儲存空間不足":e.message}）`); setTimeout(()=>_saveErrShown=false,5000); } });
+}
+const dbGetAll=()=>idb("readonly",st=>st.getAll());
+const dbDelete=id=>idb("readwrite",st=>st.delete(id));
+const dbClear=()=>idb("readwrite",st=>st.clear());
+/** 啟動時載入照片；中斷的上傳改回等待並重新排入佇列 */
+async function loadPhotos(){
+  const rows=await dbGetAll();
+  rows.sort((a,b)=>a.id.localeCompare(b.id));
+  const resume=[];
+  for(const r of rows){
+    const ph={...r, saved:true, progress:{nas:0,gdrive:0}};
+    for(const t of ["nas","gdrive"]){
+      if(ph.upload[t]==="uploading") ph.upload[t]="pending";
+      if(ph.upload[t]==="done") ph.progress[t]=100;
+      if(ph.upload[t]==="pending") resume.push({photo:ph,target:t});
+    }
+    state.photos.push(ph);
+  }
+  // 編號接續（含已刪除過的最大號，避免檔名重複）
+  const maxId=rows.reduce((m,r)=>Math.max(m,parseInt(r.id.slice(3))||0),0);
+  state.seq=Math.max(state.seq, maxId+1, Number(localStorage.getItem("ecam.seq"))||0);
+  if(resume.length){ uploadQueue.push(...resume); pumpUpload(); }
+  return rows.length;
+}
+
+/** 新增一張照片（含兩版本），存入手機並回傳 */
+function addPhoto({projectId,item,stage,time,shooter,lat,lng,note,src,upload}){
+  const p=projById(projectId);
+  const info={ projectName:`${p.code} ${p.name}`, time:fmtTs(time), shooter, item, stage, lat, lng, note, company:state.settings.company, logoText:state.settings.logoText };
+  const {rawUrl,wmUrl}=renderPair(src,info);
+  const photo={ id:"IMG"+String(state.seq++).padStart(4,"0"), projectId,item,stage,time:time.toISOString(),shooter,lat,lng,note,rawUrl,wmUrl,
+    upload: upload?{...upload}:{ nas:"pending", gdrive:"pending" }, progress:{nas:0,gdrive:0}, saved:false };
+  if(upload) for(const t of ["nas","gdrive"]) if(upload[t]==="done") photo.progress[t]=100;
+  localStorage.setItem("ecam.seq", String(state.seq));
+  state.photos.push(photo);
+  photo._saving=savePhoto(photo);
+  return photo;
+}
+/** 刪除照片（手機本機；模型中不刪除 NAS／雲端上的備份） */
+async function deletePhoto(id){
+  const i=state.photos.findIndex(p=>p.id===id); if(i<0) return false;
+  for(let k=uploadQueue.length-1;k>=0;k--) if(uploadQueue[k].photo.id===id) uploadQueue.splice(k,1);
+  state.photos.splice(i,1);
+  await dbDelete(id); updateSyncState(); return true;
+}
+
+// ---------- 上傳模擬（NAS / Google 雲端硬碟） ----------
+const uploadQueue=[]; let uploading=false;
+function enqueueUpload(photo){ for(const t of ["nas","gdrive"]){ photo.upload[t]="pending"; photo.progress[t]=0; uploadQueue.push({photo,target:t}); } pumpUpload(); }
+// 註：照片建立時狀態即為 pending 並已存檔，重新開啟 APP 時會由 loadPhotos 自動續傳
+function pumpUpload(){
+  updateSyncState();
+  if(uploading||!uploadQueue.length) return;
+  if(!navigator.onLine) return;   // 離線時暫停，恢復網路由 online 事件續傳
+  uploading=true;
+  const job=uploadQueue.shift(); const {photo,target}=job;
+  photo.upload[target]="uploading";
+  const willFail=Math.random()*100 < Number(state.settings.fail||0);
+  let pct=0;
+  const h=setInterval(()=>{
+    pct+=25+Math.random()*25;
+    if(!state.photos.includes(photo)){ clearInterval(h); uploading=false; pumpUpload(); return; }   // 上傳中被刪除
+    if(willFail && pct>50){ clearInterval(h); photo.upload[target]="failed"; photo.progress[target]=0; uploading=false; savePhoto(photo); refreshUploadViews(); pumpUpload(); return; }
+    photo.progress[target]=Math.min(100,pct);
+    if(pct>=100){ clearInterval(h); photo.upload[target]="done"; uploading=false; savePhoto(photo); refreshUploadViews(); pumpUpload(); return; }
+    refreshUploadViews();
+  },120);
+  refreshUploadViews();
+}
+function retryFailed(){ let n=0; for(const ph of state.photos){ let c=false; for(const t of ["nas","gdrive"]) if(ph.upload[t]==="failed"){ ph.upload[t]="pending"; uploadQueue.push({photo:ph,target:t}); n++; c=true; } if(c) savePhoto(ph); } pumpUpload(); toast(n?`已重新排入 ${n} 筆上傳`:"沒有失敗項目"); }
+function uploadStats(){ const s={done:0,pending:0,uploading:0,failed:0}; for(const p of state.photos) for(const t of ["nas","gdrive"]) s[p.upload[t]]++; return s; }
+function updateSyncState(){
+  const s=uploadStats(), el=$("#syncState");
+  if(!navigator.onLine && (s.pending||s.uploading)) el.textContent=`📴 待上傳 ${s.pending+s.uploading}`;
+  else if(s.failed) el.textContent=`⚠ ${s.failed} 筆失敗`;
+  else if(s.pending||s.uploading) el.textContent=`☁ 上傳中 ${s.pending+s.uploading}`;
+  else el.textContent="☁ 已全部備份";
+}
+let _rv=0;
+function refreshUploadViews(){ cancelAnimationFrame(_rv); _rv=requestAnimationFrame(()=>{ updateSyncState(); if(!$("#tab-album").classList.contains("hidden") && (state.albumMode==="upload"||state.albumMode==="grid")) renderAlbum(); }); }
+
+// ---------- GPS ----------
+function locate(){
+  const mode=state.settings.gps;
+  $("#gpsProject").textContent="定位中…"; $("#gpsDot").style.background="#aaa";
+  if(mode==="real" && navigator.geolocation){
+    navigator.geolocation.getCurrentPosition(
+      pos=>applyGps({lat:pos.coords.latitude,lng:pos.coords.longitude,acc:Math.round(pos.coords.accuracy),source:"裝置 GPS"}),
+      err=>{ toast("無法取得 GPS（"+err.message+"），改用模擬位置"); const m=MOCK_POS[1]; applyGps({lat:m.lat,lng:m.lng,acc:8,source:"模擬（GPS 失敗備援）"}); },
+      {enableHighAccuracy:true,timeout:6000});
+  } else {
+    const m=MOCK_POS.find(x=>x.key===mode)||MOCK_POS[1];
+    setTimeout(()=>applyGps({lat:m.lat,lng:m.lng,acc:6,source:"模擬"}),300);
+  }
+}
+function applyGps(g){
+  state.gps=g;
+  const m=matchProject(g.lat,g.lng);
+  if(m.project){
+    $("#selProject").value=m.project.id;
+    $("#gpsProject").textContent=`✅ 已自動帶入：${m.project.name}`;
+    $("#gpsDot").style.background="var(--ok)";
+  } else {
+    $("#gpsProject").textContent=`⚠ 不在任何案場範圍內（最近：${m.nearest.name} ${(m.dist/1000).toFixed(2)} km）`;
+    $("#gpsDot").style.background="var(--warn)";
+  }
+  $("#gpsInfo").textContent=`${g.source}｜${g.lat.toFixed(5)}, ${g.lng.toFixed(5)}｜±${g.acc}m`;
+  drawPreview();
+}
+
+// ---------- 拍照頁 ----------
+let previewSeed=Math.floor(Math.random()*1e9);
+function currentInfo(){
+  const p=projById($("#selProject").value);
+  return { projectName:`${p.code} ${p.name}`, time:fmtTs(new Date()), shooter:state.settings.shooter, item:$("#selItem").value, stage:$("#selStage").value,
+    lat:state.gps?.lat??p.lat, lng:state.gps?.lng??p.lng, note:$("#inpNote").value.trim(), company:state.settings.company, logoText:state.settings.logoText };
+}
+function drawPreview(){
+  const c=$("#vfCanvas"), ctx=c.getContext("2d"), info=currentInfo();
+  drawScene(ctx,c.width,c.height,previewSeed,info.item); drawWatermark(ctx,c.width,c.height,info);
+}
+function shoot(src){
+  if(!state.gps){ toast("尚未完成定位，請稍候"); return; }
+  const m=matchProject(state.gps.lat,state.gps.lng);
+  const pid=$("#selProject").value;
+  if(!m.project || m.project.id!==pid){
+    if(!confirm(`目前位置不在「${projById(pid).name}」案場範圍內，仍要以此案件拍攝嗎？`)) return;
+  }
+  const ph=addPhoto({ projectId:pid, item:$("#selItem").value, stage:$("#selStage").value, time:new Date(), shooter:state.settings.shooter,
+    lat:state.gps.lat, lng:state.gps.lng, note:$("#inpNote").value.trim(), src: src||{seed:previewSeed} });
+  enqueueUpload(ph);
+  previewSeed=Math.floor(Math.random()*1e9); drawPreview();
+  const vf=$("#vf"); vf.style.outline="4px solid #fff"; setTimeout(()=>vf.style.outline="",120);
+  toast(`已儲存 ${ph.id}（原圖＋浮水印），上傳 NAS／雲端中`);
+}
+
+// ---------- 相簿頁 ----------
+function photosOf(pid,date){ return state.photos.filter(p=>p.projectId===pid && fmtDate(new Date(p.time))===date).sort((a,b)=>a.time.localeCompare(b.time)); }
+const stIcon={done:["✓","#1f9d55"],pending:["…","#8a94a3"],uploading:["↑","#2b6cd6"],failed:["✕","#d64545"]};
+function renderAlbum(){
+  const pid=$("#albProject").value, date=$("#albDate").value, list=photosOf(pid,date), body=$("#albBody"), mode=state.albumMode;
+  if(mode==="grid"){
+    body.innerHTML=`<div class="card"><div class="row" style="justify-content:space-between;margin-bottom:8px"><b>${list.length} 張</b><span class="muted">角標：N=NAS G=雲端</span></div>`+
+      (list.length?`<div class="grid">${list.map(p=>`<div class="thumb" data-id="${p.id}"><img src="${p.wmUrl}" alt="${esc(p.item)}"><div class="st">${["nas","gdrive"].map(t=>`<i style="background:${stIcon[p.upload[t]][1]}">${t==="nas"?"N":"G"}${stIcon[p.upload[t]][0]}</i>`).join("")}</div></div>`).join("")}</div>`:`<p class="muted">此日期沒有照片</p>`)+`</div>`;
+    body.querySelectorAll(".thumb").forEach(el=>el.onclick=()=>openPhoto(el.dataset.id));
+  } else if(mode==="tree"){
+    const lines=[];
+    for(const ph of list){ lines.push(buildPath(ph,"原圖")); lines.push(buildPath(ph,"浮水印")); }
+    body.innerHTML=`<div class="card"><h2>🗂 自動分類目錄（NAS 與雲端相同結構）</h2>${list.length?`<div class="tree">${esc(lines.join("\n"))}</div>`:`<p class="muted">此日期沒有照片</p>`}<p class="muted">規則：/工程相機/案件/日期/工項/階段/原圖｜浮水印/檔名</p></div>`;
+  } else if(mode==="compare"){
+    const all=state.photos.filter(p=>p.projectId===pid);
+    const itemsWith=ITEMS.filter(it=>all.some(p=>p.item===it));
+    body.innerHTML=`<div class="card"><h2>🔁 施工前／中／後對照</h2>${itemsWith.length?itemsWith.map(it=>{
+      const by=st=>all.filter(p=>p.item===it&&p.stage===st).sort((a,b)=>b.time.localeCompare(a.time))[0];
+      const b=by("施工前"), a=by("施工後");
+      return `<div style="margin-bottom:14px"><b>${it}</b><div class="stages" style="margin-top:6px">${STAGES.map(st=>{const p=by(st);return `<div>${p?`<img src="${p.wmUrl}" data-id="${p.id}">`:`<div class="empty">未拍攝</div>`}<div>${st}</div></div>`}).join("")}</div>
+        ${b&&a?`<div class="compare" style="margin-top:6px" data-cmp><img src="${a.rawUrl}"><img class="top" src="${b.rawUrl}"><span class="lbl" style="left:6px">施工前</span><span class="lbl" style="right:6px">施工後</span></div><input type="range" min="0" max="100" value="50" data-slider>`:""}</div>`;
+    }).join(""):`<p class="muted">此案件尚無照片</p>`}<p class="muted">（對照不限日期，取各階段最新一張）</p></div>`;
+    body.querySelectorAll("[data-slider]").forEach(s=>s.oninput=()=>{ s.previousElementSibling.querySelector(".top").style.clipPath=`inset(0 ${100-s.value}% 0 0)`; });
+    body.querySelectorAll(".stages img").forEach(el=>el.onclick=()=>openPhoto(el.dataset.id));
+  } else { // upload
+    const s=uploadStats(), all=[...state.photos].reverse();
+    body.innerHTML=`<div class="card"><h2>☁ 上傳佇列（全部案件）</h2>
+      <div class="row" style="margin-bottom:8px"><span class="badge b-ok">完成 ${s.done}</span><span class="badge b-info">進行/等待 ${s.uploading+s.pending}</span><span class="badge b-err">失敗 ${s.failed}</span>
+      <button class="btn sm" id="btnRetry" style="margin-left:auto">重試失敗</button></div>
+      ${all.map(p=>`<div style="padding:6px 0;border-bottom:1px solid var(--line)"><div class="row" style="justify-content:space-between"><b style="font-size:13px">${p.id}</b><span class="muted">${esc(projById(p.projectId).code)}・${esc(p.item)}</span></div>
+      ${["nas","gdrive"].map(t=>`<div class="row" style="font-size:12px;margin-top:3px"><span style="width:60px">${t==="nas"?"公司 NAS":"Google"}</span><div class="bar" style="flex:1"><div style="width:${p.upload[t]==="done"?100:p.progress[t]}%;background:${p.upload[t]==="failed"?"var(--err)":"var(--ok)"}"></div></div><span style="width:44px;text-align:right">${{done:"完成",pending:"等待",uploading:"上傳",failed:"失敗"}[p.upload[t]]}</span></div>`).join("")}</div>`).join("")}</div>`;
+    $("#btnRetry").onclick=retryFailed;
+  }
+}
+function openPhoto(id){
+  const p=state.photos.find(x=>x.id===id); if(!p) return;
+  let showWm=true;
+  const draw=()=>{
+    $("#modalBox").innerHTML=`<div class="row" style="justify-content:space-between;margin-bottom:8px"><b>${p.id}</b><button class="btn sm" id="mClose">關閉</button></div>
+      <div class="seg" style="margin-bottom:8px"><button class="${showWm?"on":""}" id="mWm">浮水印版</button><button class="${showWm?"":"on"}" id="mRaw">原圖（無浮水印）</button></div>
+      <img src="${showWm?p.wmUrl:p.rawUrl}" style="width:100%;border-radius:8px">
+      <table class="r" style="margin-top:8px"><tr><th>案件</th><td>${esc(projById(p.projectId).name)}</td></tr><tr><th>工項/階段</th><td>${esc(p.item)}／${esc(p.stage)}</td></tr>
+      <tr><th>時間</th><td>${fmtTs(new Date(p.time))}</td></tr><tr><th>拍攝者</th><td>${esc(p.shooter)}</td></tr><tr><th>GPS</th><td>${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}</td></tr>
+      <tr><th>備註</th><td>${esc(p.note)||"—"}</td></tr><tr><th>路徑</th><td style="word-break:break-all;font-size:10px">${esc(buildPath(p,showWm?"浮水印":"原圖"))}</td></tr></table>
+      <a class="btn block" style="margin-top:8px;display:block;text-align:center;text-decoration:none" download="${p.id}${showWm?"_WM":""}.jpg" href="${showWm?p.wmUrl:p.rawUrl}">下載此張</a>
+      <p class="muted" style="margin:6px 0">${p.saved?"📱 已存在手機":"⚠ 尚未存到手機"}</p>
+      <button class="btn block" id="mDel" style="color:var(--err)">刪除此張（原圖＋浮水印）</button>`;
+    $("#mDel").onclick=async()=>{
+      if(!confirm(`確定從手機刪除 ${p.id}？\n（原圖與浮水印版都會刪除，無法復原；NAS／雲端已備份的檔案不受影響）`)) return;
+      await deletePhoto(p.id); closeModal(); toast(`已刪除 ${p.id}`);
+      if(!$("#tab-album").classList.contains("hidden")) renderAlbum();
+      if(!$("#tab-log").classList.contains("hidden")) updateLogMeta();
+    };
+    $("#mClose").onclick=closeModal; $("#mWm").onclick=()=>{showWm=true;draw();}; $("#mRaw").onclick=()=>{showWm=false;draw();};
+  };
+  draw(); $("#modal").classList.add("on");
+}
+function closeModal(){ $("#modal").classList.remove("on"); $("#modalBox").classList.remove("wide"); }
+
+// ---------- 施工日誌（欄位依參考圖：日期／天氣／出工／機具／今日完成項目／異常與待處理／照片） ----------
+function findLog(pid,date){ return state.logs.find(l=>l.projectId===pid&&l.date===date); }
+const toHalf = s => String(s||"").replace(/[０-９]/g, c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0));
+/** 解析出工文字：每行「工種 人數」→ {rows,total,errors} */
+function parseManpower(text){
+  const rows=[], errors=[];
+  toHalf(text).split(/\r?\n/).forEach((raw,i)=>{
+    const line=raw.trim(); if(!line) return;
+    const m=line.match(/^(.+?)[\s:：]*(\d+)\s*人?$/);
+    if(m && m[1].trim() && !/^\d+$/.test(m[1].trim())) rows.push({ trade:m[1].trim(), count:parseInt(m[2],10) });
+    else errors.push(`出工第 ${i+1} 行「${line}」格式應為：工種 人數`);
+  });
+  return { rows, total:rows.reduce((s,r)=>s+r.count,0), errors };
+}
+const manpowerText = mp => mp.rows.length ? `${mp.rows.map(r=>`${r.trade} ${r.count}`).join("、")}（合計 ${mp.total} 人）` : "—";
+/** 模擬 AI：依當日照片產生「今日完成項目」與「異常與待處理」 */
+function aiSuggest(pid,date,weather){
+  const list=photosOf(pid,date), byItem={};
+  for(const ph of list) (byItem[ph.item] ||= []).push(ph);
+  const items=Object.keys(byItem), done=[], issues=[];
+  items.forEach((it,i)=>{
+    const ps=byItem[it], stages=[...new Set(ps.map(x=>x.stage))];
+    const prog=stages.includes("施工後")?"完成":stages.includes("施工中")?"施作中":"準備開工";
+    const notes=[...new Set(ps.map(x=>x.note).filter(Boolean))];
+    done.push(`${i+1}. ${it}：${prog}${notes.length?"（"+notes.join("；")+"）":""}`);
+  });
+  if(!items.length) done.push("（當日無照片紀錄，請人工填寫）");
+  for(const ph of list) if(/待|缺|異常|延誤|漏|損/.test(ph.note)) issues.push(`${ph.item}：${ph.note}`);
+  if(weather==="雨"||weather==="颱風") issues.push("天候不佳，暫停高空及混凝土作業，已加強排水與防滑。");
+  if(items.includes("混凝土澆置")) issues.push("混凝土試體已取樣，待 7 天強度報告。");
+  return { done:done.join("\n"), issues:[...new Set(issues)].join("\n")||"無" };
+}
+const LOG_KEYS=["weather","manpower","equipment","done","issues"];
+function readLogForm(){ return { weather:$("#logWeather").value, manpower:$("#logManpower").value.trim(), equipment:$("#logEquip").value.trim(), done:$("#logDone").value.trim(), issues:$("#logIssues").value.trim() }; }
+function fillLogForm(log){
+  $("#logWeather").value=log?.weather||"晴"; $("#logManpower").value=log?.manpower||""; $("#logEquip").value=log?.equipment||"";
+  $("#logDone").value=log?.done||""; $("#logIssues").value=log?.issues||"";
+}
+function isLogDirty(log){
+  const f=readLogForm();
+  if(!log) return !!(f.manpower||f.equipment||f.done||f.issues);
+  return LOG_KEYS.some(k=>(log[k]||"")!==f[k]);
+}
+/** 核准前檢查：回傳錯誤訊息陣列 */
+function validateLog(log){
+  const errs=[], mp=parseManpower(log.manpower);
+  errs.push(...mp.errors);
+  if(!mp.rows.length) errs.push("請填寫出工（至少一個工種）");
+  if(!String(log.done||"").trim()) errs.push("請填寫今日完成項目");
+  return errs;
+}
+/** 儲存日誌（新增或更新草稿／待審核）；已核准不可改 */
+function saveLog(pid,date,data){
+  const mp=parseManpower(data.manpower);
+  if(mp.errors.length){ toast(mp.errors[0]); return null; }
+  if(!(data.manpower||data.equipment||data.done||data.issues)){ toast("請至少填寫一個欄位"); return null; }
+  let log=findLog(pid,date);
+  if(log?.status==="已核准"){ toast("已核准的日誌不可修改，請先撤回核准"); return null; }
+  if(!log){ log={ id:"LOG"+Date.now(), projectId:pid, date, status:"草稿", reviewer:"", approvedAt:"", pushed:false }; state.logs.push(log); }
+  Object.assign(log, data, { savedAt:fmtTs(new Date()) });
+  persist(); return log;
+}
+let lastLogKey="";   // 表單目前載入的「案件|日期」，切換時用來檢查未儲存變更
+function renderLogEditor(){ lastLogKey=$("#logProject").value+"|"+$("#logDate").value; fillLogForm(findLog($("#logProject").value,$("#logDate").value)); updateLogMeta(); }
+/** 更新合計人數、照片、狀態文字與審核按鈕（不覆蓋表單內容） */
+function updateLogMeta(){
+  const pid=$("#logProject").value, date=$("#logDate").value, log=findLog(pid,date), locked=log?.status==="已核准";
+  // 出工合計
+  const mp=parseManpower($("#logManpower").value), mt=$("#logManTotal");
+  mt.innerHTML=mp.errors.length?`<span style="color:var(--err)">${esc(mp.errors[0])}</span>`:`合計 <b>${mp.total}</b> 人${mp.rows.length?`（${mp.rows.length} 個工種）`:""}`;
+  // 照片
+  const list=photosOf(pid,date);
+  $("#logPhotoCount").textContent=`照片（${list.length} 張）`;
+  $("#logStrip").innerHTML=list.map(p=>`<img src="${p.wmUrl}" data-id="${p.id}" title="${esc(p.item)}／${esc(p.stage)}">`).join("");
+  $("#logStrip").querySelectorAll("img").forEach(el=>el.onclick=()=>openPhoto(el.dataset.id));
+  // 鎖定
+  for(const id of ["#logWeather","#logManpower","#logEquip","#logDone","#logIssues","#logFile","#btnGenLog","#btnSaveLog"]) $(id).disabled=locked;
+  $("#logPhotoBtn").style.opacity=locked?.4:1;
+  // 狀態文字
+  const dirty=isLogDirty(log);
+  let st = !log ? "這天還沒有日誌"
+    : log.status==="草稿" ? `草稿・已儲存 ${log.savedAt?.slice(11,16)||""}`
+    : log.status==="待審核" ? "待審核" : `已核准（${log.reviewer}）${log.pushed?"・已推播 LINE":""}`;
+  if(dirty&&!locked) st+=`<br><span style="color:var(--warn)">有未儲存的變更</span>`;
+  $("#logStatusText").innerHTML=st;
+  // 審核流程按鈕
+  const a=$("#logActions");
+  a.innerHTML = !log ? "" :
+    log.status==="草稿" ? `<button class="btn pri block" id="btnSubmit">送出審核</button>` :
+    log.status==="待審核" ? `<button class="btn" id="btnReject" style="flex:1">退回修改</button><button class="btn ok" id="btnApprove" style="flex:1.4">✔ 核准並推播 LINE</button>` :
+    `${log.pushed?"":`<button class="btn line block" id="btnRepush">重新推播 LINE</button>`}<button class="btn block" id="btnUnlock">撤回核准（重新編輯）</button>`;
+  const saveIfDirty=()=> isLogDirty(log) ? saveLog(pid,date,readLogForm()) : log;
+  $("#btnSubmit")&&($("#btnSubmit").onclick=()=>{
+    const l=saveIfDirty(); if(!l) return;
+    const errs=validateLog(l); if(errs.length){ toast(errs[0]); return; }
+    l.status="待審核"; persist(); updateLogMeta(); toast("已送出，等待工地主任審核");
+  });
+  $("#btnReject")&&($("#btnReject").onclick=()=>{ const l=saveIfDirty(); if(!l) return; l.status="草稿"; persist(); updateLogMeta(); toast("已退回草稿"); });
+  $("#btnApprove")&&($("#btnApprove").onclick=()=>{ const l=saveIfDirty(); if(!l) return; approveLog(l, projById(pid).owner); updateLogMeta(); renderLine(); });
+  $("#btnRepush")&&($("#btnRepush").onclick=()=>{ pushLine(log); updateLogMeta(); renderLine(); });
+  $("#btnUnlock")&&($("#btnUnlock").onclick=()=>{ log.status="草稿"; log.pushed=false; persist(); updateLogMeta(); toast("已撤回核准，可重新編輯"); });
+}
+function approveLog(log, reviewer){
+  const errs=validateLog(log);
+  if(errs.length){ toast("無法核准："+errs[0]); return false; }
+  log.status="已核准"; log.reviewer=reviewer; log.approvedAt=fmtTs(new Date());
+  pushLine(log); return true;
+}
+/** 模擬 LINE Messaging API 推播（只有已核准才可推播） */
+function pushLine(log){
+  if(log.status!=="已核准"){ toast("未核准的日誌不可推播"); return false; }
+  const p=projById(log.projectId), cnt=photosOf(log.projectId,log.date).length, mp=parseManpower(log.manpower);
+  const cut=(s,n)=>{ const ls=String(s||"").split("\n").filter(Boolean); return ls.slice(0,n).join("\n")+(ls.length>n?`\n…等 ${ls.length} 項`:""); };
+  state.lineMsgs.push({ group:state.settings.lineGroup, time:fmtTs(new Date()),
+    text:`📋 ${log.date} 施工日誌已核准\n🏗 ${p.name}\n☀ 天氣：${log.weather}\n👷 出工：${manpowerText(mp)}\n🚜 機具：${log.equipment||"—"}\n✅ 今日完成：\n${cut(log.done,4)}\n⚠ 異常與待處理：\n${cut(log.issues,3)||"無"}\n📷 照片 ${cnt} 張\n✔ 審核：${log.reviewer}\n🔗 完整 PDF：nas01/工程相機/${p.code}/${log.date}/施工日誌.pdf` });
+  log.pushed=true; persist(); toast(`已推播至 LINE「${state.settings.lineGroup}」`); return true;
+}
+/** 日誌附照：拍照／選照片後存成兩版並上傳 */
+function addLogPhotos(files){
+  const pid=$("#logProject").value, date=$("#logDate").value, p=projById(pid);
+  const [y,mo,d]=date.split("-").map(Number);
+  let ok=0;
+  return Promise.all([...files].map(f=>new Promise(res=>{
+    const img=new Image(), url=URL.createObjectURL(f);
+    img.onload=()=>{
+      const t=new Date(); t.setFullYear(y,mo-1,d);
+      const ph=addPhoto({ projectId:pid, item:"日誌附照", stage:"施工中", time:t, shooter:state.settings.shooter,
+        lat:state.gps?.lat??p.lat, lng:state.gps?.lng??p.lng, note:"施工日誌附照", src:{image:img} });
+      enqueueUpload(ph); ok++; URL.revokeObjectURL(url); res();
+    };
+    img.onerror=()=>{ URL.revokeObjectURL(url); res(); };
+    img.src=url;
+  }))).then(()=>{ updateLogMeta(); toast(ok===files.length?`已加入 ${ok} 張照片`:`加入 ${ok} 張，${files.length-ok} 張無法讀取`); return ok; });
+}
+function renderLine(){
+  const c=$("#lineChat");
+  if(!state.lineMsgs.length){ c.innerHTML=`<div class="muted" style="color:#fff">尚無推播</div>`; return; }
+  c.innerHTML=state.lineMsgs.map(m=>`<div class="msg"><div class="who">工程相機 Bot → ${esc(m.group)}</div>${esc(m.text)}<div class="t">${esc(m.time)}</div></div>`).join("");
+  c.scrollTop=c.scrollHeight;
+}
+
+// ---------- 每日報表 / PDF / 一鍵匯出 ----------
+/** 列印選項（記住上次選擇）：ver=照片版本 wm|raw、cols=每列張數、photos=是否附照片、sign=是否附簽名欄 */
+const REP_DEFAULT={ ver:"wm", cols:2, photos:true, sign:true };
+const repOpts={ ...REP_DEFAULT, ...loadJSON("ecam.repOpts", REP_DEFAULT) };
+function renderReport(){
+  const pid=$("#repProject").value, date=$("#repDate").value;
+  $("#printArea").innerHTML=buildReportHTML(pid,date,repOpts);
+  const log=findLog(pid,date); $("#btnPdf").title=log&&log.status!=="已核准"?"日誌尚未核准":"";
+}
+/** 產生報表 HTML（畫面、預覽、列印共用同一份，確保所見即所印） */
+function buildReportHTML(pid,date,o=repOpts){
+  const p=projById(pid), list=photosOf(pid,date), log=findLog(pid,date);
+  const cols=Math.min(4,Math.max(1,Number(o.cols)||2));
+  return `<div class="report">
+    <h3>每日工程報表（工作日誌）</h3>
+    <div style="text-align:center;margin-bottom:8px">${esc(state.settings.company)}</div>
+    <table class="r">
+      <tr><th>工程名稱</th><td>${esc(p.name)}</td><th>案號</th><td>${p.code}</td></tr>
+      <tr><th>工程地點</th><td colspan="3">${esc(p.address)}</td></tr>
+      <tr><th>日期</th><td>${date}</td><th>天氣</th><td>${esc(log?.weather??"—")}</td></tr>
+      <tr><th>審核狀態</th><td colspan="3">${log?esc(log.status):"尚未填寫施工日誌"}${log?.reviewer?"（"+esc(log.reviewer)+" "+esc(log.approvedAt)+"）":""}</td></tr>
+      <tr><th>出工</th><td colspan="3">${log?esc(manpowerText(parseManpower(log.manpower))):"—"}</td></tr>
+      <tr><th>機具</th><td colspan="3">${esc(log?.equipment||"—")}</td></tr>
+      <tr><th>今日完成項目</th><td colspan="3" style="white-space:pre-wrap">${esc(log?.done||"—")}</td></tr>
+      <tr><th>異常與待處理</th><td colspan="3" style="white-space:pre-wrap">${esc(log?.issues||"—")}</td></tr>
+    </table>
+    ${o.photos?`<div style="margin-top:10px;font-weight:700">施工照片（${list.length} 張，${o.ver==="raw"?"原圖":"浮水印版"}）</div>
+    <div class="pics" style="grid-template-columns:repeat(${cols},1fr)">${list.map(ph=>`<figure><img src="${o.ver==="raw"?ph.rawUrl:ph.wmUrl}"><figcaption>${ph.id}｜${esc(ph.item)}／${esc(ph.stage)}｜${fmtTs(new Date(ph.time)).slice(11)}</figcaption></figure>`).join("")||"<p>無照片</p>"}</div>`:""}
+    ${o.sign?`<table class="r" style="margin-top:12px"><tr><th>填表人</th><td style="height:42px">${esc(state.settings.shooter)}</td><th>工地主任</th><td>${esc(p.owner)}</td></tr></table>`:""}
+  </div>`;
+}
+
+// ---------- 列印／輸出 PDF 預覽 ----------
+const A4_W=794, A4_H=1123, A4_MARGIN=45;   // A4 在 96dpi 的像素，邊距約 12mm
+const PAGE_CONTENT_H=A4_H-A4_MARGIN*2;
+function openPrintPreview(){
+  const pid=$("#repProject").value, date=$("#repDate").value, p=projById(pid), log=findLog(pid,date);
+  const box=$("#modalBox"); box.classList.add("wide");
+  box.innerHTML=`<div class="pv-bar">
+      <div class="row" style="justify-content:space-between;margin-bottom:6px">
+        <b>列印預覽（A4）</b><span class="muted" id="pvInfo"></span>
+      </div>
+      <div class="row">
+        <select id="pvVer"><option value="wm">浮水印版照片</option><option value="raw">原圖照片</option></select>
+        <select id="pvCols"><option value="1">每列 1 張</option><option value="2">每列 2 張</option><option value="3">每列 3 張</option><option value="4">每列 4 張</option></select>
+        <label class="ck"><input type="checkbox" id="pvPhotos">附照片</label>
+        <label class="ck"><input type="checkbox" id="pvSign">簽名欄</label>
+      </div>
+      ${log&&log.status!=="已核准"?`<div style="color:var(--warn);font-size:12px;margin-top:6px">⚠ 此日誌狀態為「${esc(log.status)}」，尚未核准</div>`:""}
+      ${!log?`<div style="color:var(--warn);font-size:12px;margin-top:6px">⚠ 這天還沒有施工日誌，報表只會有基本資料與照片</div>`:""}
+      <div class="row" style="margin-top:8px">
+        <button class="btn" id="pvClose" style="flex:1">關閉</button>
+        <button class="btn pri" id="pvPrint" style="flex:2">🖨 列印／另存 PDF</button>
+      </div>
+    </div>
+    <div class="pv-scroll" id="pvScroll"><div class="pv-holder" id="pvHolder"><div class="pv-page" id="pvPage"></div></div></div>`;
+  $("#pvVer").value=repOpts.ver; $("#pvCols").value=String(repOpts.cols); $("#pvPhotos").checked=repOpts.photos; $("#pvSign").checked=repOpts.sign;
+  const onOpt=()=>{ repOpts.ver=$("#pvVer").value; repOpts.cols=Number($("#pvCols").value); repOpts.photos=$("#pvPhotos").checked; repOpts.sign=$("#pvSign").checked;
+    $("#pvCols").disabled=!repOpts.photos; $("#pvVer").disabled=!repOpts.photos; saveJSON("ecam.repOpts",repOpts); drawPreviewPage(pid,date); };
+  ["#pvVer","#pvCols","#pvPhotos","#pvSign"].forEach(id=>$(id).onchange=onOpt);
+  $("#pvClose").onclick=closePreview;
+  $("#pvPrint").onclick=()=>{ renderReport(); closePreview(); setTimeout(()=>window.print(),50); };
+  $("#modal").classList.add("on");
+  onOpt();
+}
+const closePreview=()=>closeModal();
+/** 繪製預覽頁：依視窗寬度縮放 A4，並在每頁分界畫虛線、計算頁數 */
+function drawPreviewPage(pid,date){
+  const page=$("#pvPage"), holder=$("#pvHolder"), sc=$("#pvScroll");
+  page.innerHTML=buildReportHTML(pid,date,repOpts);
+  const layout=()=>{
+    page.querySelectorAll(".pv-cut").forEach(e=>e.remove());
+    const scale=Math.min(1,(sc.clientWidth-24)/A4_W);
+    const contentH=page.querySelector(".report").scrollHeight-A4_MARGIN*2;
+    const pages=Math.max(1,Math.ceil(contentH/PAGE_CONTENT_H));
+    page.style.minHeight=(pages*A4_H)+"px";
+    for(let i=1;i<pages;i++){ const c=document.createElement("div"); c.className="pv-cut"; c.style.top=(i*A4_H)+"px"; c.innerHTML=`<span>第 ${i+1} 頁</span>`; page.appendChild(c); }
+    page.style.transform=`scale(${scale})`;
+    holder.style.width=(A4_W*scale)+"px"; holder.style.height=(pages*A4_H*scale)+"px";
+    const n=photosOf(pid,date).length;
+    $("#pvInfo").textContent=`共約 ${pages} 頁・照片 ${repOpts.photos?n:0} 張`;
+    page.dataset.pages=pages;
+  };
+  layout();
+  page.querySelectorAll("img").forEach(im=>{ if(!im.complete) im.addEventListener("load",layout,{once:true}); });
+}
+function exportPackage(){
+  const pid=$("#repProject").value, date=$("#repDate").value, p=projById(pid), list=photosOf(pid,date), log=findLog(pid,date);
+  const pkg={ 匯出時間:fmtTs(new Date()), 案件:{...p}, 日期:date,
+    日誌: log?{狀態:log.status,審核人:log.reviewer||null,天氣:log.weather,出工:parseManpower(log.manpower).rows,出工合計:parseManpower(log.manpower).total,
+      機具:log.equipment,今日完成項目:log.done,異常與待處理:log.issues}:null,
+    照片: list.map(ph=>({編號:ph.id,工項:ph.item,階段:ph.stage,時間:fmtTs(new Date(ph.time)),拍攝者:ph.shooter,GPS:[+ph.lat.toFixed(6),+ph.lng.toFixed(6)],備註:ph.note,
+      原圖路徑:buildPath(ph,"原圖"),浮水印路徑:buildPath(ph,"浮水印"),NAS:ph.upload.nas,Google雲端:ph.upload.gdrive})) };
+  const blob=new Blob([JSON.stringify(pkg,null,2)],{type:"application/json"});
+  const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download=`查驗資料_${p.code}_${date}.json`; a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+  toast(`已匯出 ${list.length} 張照片資料與日誌`);
+  return pkg;
+}
+
+// ---------- 假資料：預先產生照片與日誌 ----------
+/** 只在第一次使用（手機裡沒有照片且未建立過假資料）時建立範例照片；日誌則在無日誌時建立 */
+function seedData(seedPhotos){
+  const today=new Date(), yest=new Date(Date.now()-864e5);
+  const at=(d,h,m)=>{ const x=new Date(d); x.setHours(h,m,Math.floor(Math.random()*60),0); return x; };
+  const plan=[
+    ["P001",yest,8,10,"基礎開挖","施工後","筏基開挖完成"],
+    ["P001",yest,9,30,"鋼筋綁紮","施工前","鋼筋進場，待綁紮"],
+    ["P001",today,8,5,"鋼筋綁紮","施工中","B1 柱筋綁紮中"],
+    ["P001",today,10,40,"鋼筋綁紮","施工後","B1 柱筋完成，待查驗"],
+    ["P001",today,13,20,"模板組立","施工前",""],
+    ["P001",today,15,50,"機電配管","施工中","預埋管路配置"],
+    ["P002",today,9,0,"外牆施作","施工中","3F 外牆磁磚"],
+    ["P002",today,14,15,"混凝土澆置","施工後","4F 樓板澆置完成"],
+    ["P003",today,11,0,"基礎開挖","施工前","補強柱位放樣"],
+  ];
+  if(seedPhotos){
+    plan.forEach(([pid,d,h,m,item,stage,note],i)=>{
+      const p=projById(pid);
+      addPhoto({projectId:pid,item,stage,time:at(d,h,m),shooter:i%3===2?"李大華":DEFAULT_SETTINGS.shooter,
+        lat:p.lat+(Math.random()-.5)*0.001,lng:p.lng+(Math.random()-.5)*0.001,note,src:{seed:1000+i*7919},upload:{nas:"done",gdrive:"done"}});
+    });
+    localStorage.setItem("ecam.seeded","1");
+  }
+  // 昨日日誌：已核准；只在第一次（localStorage 無資料）時建立
+  const yd=fmtDate(yest);
+  if(!state.logs.length){
+    const ai=aiSuggest("P001",yd,"晴");
+    const log={id:"LOG1",projectId:"P001",date:yd,weather:"晴",manpower:"鋼筋工 8\n模板工 5\n水電 3",equipment:"挖土機 1、吊車 1",
+      done:ai.done,issues:ai.issues,status:"已核准",savedAt:yd+" 17:40:00",reviewer:"",approvedAt:"",pushed:false};
+    state.logs.push(log);
+    approveLog(log,"王主任");   // 走正式核准流程，同時產生 LINE 推播紀錄
+    log.approvedAt=yd.replaceAll("-","/")+" 18:02:11"; state.lineMsgs.at(-1).time=yd.replaceAll("-","/")+" 18:02:12";
+    persist(); $("#toast").classList.remove("on");   // 假資料建立時不顯示推播提示
+  }
+}
+
+// ---------- 自我檢查測試 ----------
+function runSelfTests(){
+  state.testing=true;
+  try{ return runSelfTestsInner(); } finally { state.testing=false; }
+}
+function runSelfTestsInner(){
+  const res=[]; const t=(name,fn)=>{ try{ const r=fn(); res.push({name,ok:r===true,msg:r===true?"":String(r)}); }catch(e){ res.push({name,ok:false,msg:e.message}); } };
+  t("距離計算：同點為 0", ()=>distanceM(25,121,25,121)===0 || "非 0");
+  t("距離計算：信義→台北車站約 5 km", ()=>{ const d=distanceM(25.0330,121.5654,25.0478,121.5170); return (d>4500&&d<5500)||`得 ${d.toFixed(0)}m`; });
+  t("GPS 比對：信義案場內 → P001", ()=>matchProject(25.0335,121.5650).project?.id==="P001" || "比對錯誤");
+  t("GPS 比對：板橋案場內 → P003", ()=>matchProject(25.0141,121.4631).project?.id==="P003" || "比對錯誤");
+  t("GPS 比對：台北車站 → 無案件", ()=>matchProject(25.0478,121.5170).project===null || "不應帶入案件");
+  t("GPS 比對：半徑邊界（300m 外）→ 無案件", ()=>matchProject(25.0330+0.0028,121.5654).project===null || "邊界外仍被帶入");
+  t("所有照片皆有原圖與浮水印兩版", ()=>state.photos.every(p=>p.rawUrl?.startsWith("data:image/jpeg")&&p.wmUrl?.startsWith("data:image/jpeg")) || "缺版本");
+  t("原圖與浮水印版內容不同", ()=>state.photos.every(p=>p.rawUrl!==p.wmUrl) || "兩版相同");
+  t("分類路徑格式正確", ()=>{ const p=state.photos[0], a=buildPath(p,"原圖"), b=buildPath(p,"浮水印");
+    return (/^\/工程相機\/[A-Z]{2}\d{4}_.+\/\d{4}-\d{2}-\d{2}\/.+\/(施工前|施工中|施工後)\/原圖\/.+\.jpg$/.test(a) && b.includes("/浮水印/") && b.endsWith("_WM.jpg")) || a; });
+  t("分類路徑不重複（同一版本）", ()=>{ const s=new Set(state.photos.map(p=>buildPath(p,"原圖"))); return s.size===state.photos.length || `${state.photos.length} 張只有 ${s.size} 個路徑`; });
+  t("同一秒連拍不產生重複檔名", ()=>{ const a={...state.photos[0],id:"T1"}, b={...state.photos[0],id:"T2"}; return buildPath(a,"原圖")!==buildPath(b,"原圖") || "檔名重複"; });
+  t("出工解析：多行加總", ()=>{ const m=parseManpower("鋼筋工 8\n模板工 6\n水電 3"); return (m.total===17&&m.rows.length===3&&!m.errors.length) || JSON.stringify(m); });
+  t("出工解析：容許「8人」、冒號、全形數字、空行", ()=>{ const m=parseManpower("鋼筋工：８人\n\n 泥作工5 "); return (m.total===13&&m.rows[0].trade==="鋼筋工"&&m.rows[1].trade==="泥作工") || JSON.stringify(m); });
+  t("出工解析：缺人數 / 只有數字 → 錯誤", ()=>{ const m=parseManpower("水電\n12"); return (m.errors.length===2&&m.total===0) || JSON.stringify(m); });
+  t("AI 填入：完成項目含當日工項與進度", ()=>{ const s=aiSuggest("P001",fmtDate(new Date()),"晴").done; return (s.includes("鋼筋綁紮：完成")&&s.includes("機電配管：施作中")) || s; });
+  t("AI 填入：備註含「待」列入異常", ()=>aiSuggest("P001",fmtDate(new Date()),"晴").issues.includes("待查驗") || "未列入");
+  t("AI 填入：無照片提示人工、雨天列入異常", ()=>{ const a=aiSuggest("P003","2000-01-01","雨"); return (a.done.includes("人工填寫")&&a.issues.includes("天候不佳")) || JSON.stringify(a); });
+  t("儲存：出工格式錯誤不可儲存", ()=>{ const n=state.logs.length; const r=saveLog("P002","2000-01-02",{weather:"晴",manpower:"水電",equipment:"",done:"x",issues:""}); return (r===null&&state.logs.length===n) || "錯誤格式被儲存"; });
+  t("儲存：全部空白不可儲存", ()=>saveLog("P002","2000-01-02",{weather:"晴",manpower:"",equipment:"",done:"",issues:""})===null || "空白被儲存");
+  t("LINE：未核准不可推播", ()=>{ const n=state.lineMsgs.length; const ok=pushLine({status:"草稿",projectId:"P001",date:"x"}); return (!ok && state.lineMsgs.length===n) || "草稿被推播了"; });
+  t("核准：缺完成項目或出工不可核准", ()=>{ const l={manpower:"",done:"  ",status:"待審核"}; return (!approveLog(l,"測試") && l.status==="待審核" && validateLog(l).length===2) || "不完整卻被核准"; });
+  t("核准流程：核准後自動推播 1 則，內容含出工合計與機具", ()=>{ const n=state.lineMsgs.length; const l={projectId:"P002",date:"2000-01-01",weather:"晴",manpower:"鋼筋工 2\n水電 1",equipment:"吊車 1",done:"1. 測試：完成",issues:"",status:"待審核"};
+    const ok=approveLog(l,"測試員"); const added=state.lineMsgs.length-n, txt=state.lineMsgs.at(-1)?.text||""; state.lineMsgs.splice(n); persist();
+    return (ok&&l.pushed&&added===1&&txt.includes("合計 3 人")&&txt.includes("吊車 1")) || `新增 ${added} 則：${txt}`; });
+  t("已核准日誌不可再儲存修改", ()=>{ const l=state.logs.find(x=>x.status==="已核准"); return !l || saveLog(l.projectId,l.date,{weather:"雨",manpower:"工 1",equipment:"",done:"改",issues:""})===null || "已核准仍可修改"; });
+  t("所有照片皆已存到手機（IndexedDB）", ()=>{ const n=state.photos.filter(p=>!p.saved).length; return n===0 || `${n} 張未儲存`; });
+  t("照片編號不重複", ()=>new Set(state.photos.map(p=>p.id)).size===state.photos.length || "編號重複");
+  t("Logo 文字已設定且標題列同步", ()=>(state.settings.logoText && $("#hdrLogo").textContent===state.settings.logoText) || `logo=${state.settings.logoText}`);
+  t("公司名稱不再是範例「泰安營造」", ()=>!state.settings.company.includes("泰安") || state.settings.company);
+  t("報表選項：原圖／不附照片", ()=>{ const d=fmtDate(new Date());
+    const a=buildReportHTML("P001",d,{ver:"raw",cols:3,photos:true,sign:true}), b=buildReportHTML("P001",d,{ver:"wm",cols:2,photos:false,sign:false});
+    const raw=photosOf("P001",d)[0]?.rawUrl;
+    return (a.includes("原圖")&&(!raw||a.includes(raw))&&a.includes("repeat(3,1fr)")&&!b.includes("<figure>")&&!b.includes("填表人")) || "選項未生效"; });
+  t("HTML 跳脫（避免備註注入）", ()=>esc(`<img src=x onerror=alert(1)>`)==="&lt;img src=x onerror=alert(1)&gt;" || "未跳脫");
+  t("上傳統計數量 = 照片數 × 2", ()=>{ const s=uploadStats(); return (s.done+s.pending+s.uploading+s.failed===state.photos.length*2) || JSON.stringify(s); });
+  t("報表：可產生並含照片", ()=>{ $("#repProject").value="P001"; $("#repDate").value=fmtDate(new Date()); renderReport(); return $("#printArea").querySelectorAll(".pics img").length===photosOf("P001",fmtDate(new Date())).length || "照片數不符"; });
+  return res;
+}
+
+// ---------- PWA：加到主畫面、離線使用、版本更新 ----------
+const pwa={ deferred:null, reg:null, updating:false,
+  isStandalone:()=>matchMedia("(display-mode: standalone)").matches || navigator.standalone===true,
+  isIOS:/iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform==="MacIntel" && navigator.maxTouchPoints>1) };
+// Android / Chrome / Edge：攔下安裝提示，改由我們的按鈕觸發
+window.addEventListener("beforeinstallprompt", e=>{ e.preventDefault(); pwa.deferred=e; refreshInstallUI(); });
+window.addEventListener("appinstalled", ()=>{ pwa.deferred=null; toast("✅ 已加到主畫面"); refreshInstallUI(); });
+function refreshInstallUI(){
+  const st=pwa.isStandalone(), later=localStorage.getItem("ecam.installLater")==="1";
+  $("#installBar").classList.toggle("hidden", st || later || !(pwa.deferred || pwa.isIOS));
+  $("#installInfo").innerHTML =
+    st ? "✅ 目前是從主畫面開啟（APP 模式，可離線使用）" :
+    !window.isSecureContext ? "⚠ 需要 HTTPS 網址才能安裝（請部署到 Netlify 等網站後用手機開啟）" :
+    pwa.deferred ? "可直接安裝，按下方按鈕即可。" :
+    pwa.isIOS ? "iPhone／iPad：請用 <b>Safari</b> 開啟 → 點下方「分享」⬆ → 「加入主畫面」。" :
+    "請從瀏覽器選單選「安裝應用程式」或「加到主畫面」。";
+  $("#btnInstall").disabled=st;
+}
+async function doInstall(){
+  if(pwa.isStandalone()){ toast("已經是 APP 模式"); return; }
+  if(pwa.deferred){
+    const p=pwa.deferred; pwa.deferred=null; p.prompt();
+    const { outcome }=await p.userChoice; toast(outcome==="accepted"?"安裝中…":"已取消安裝"); refreshInstallUI(); return;
+  }
+  showInstallGuide();
+}
+function showInstallGuide(){
+  $("#modalBox").innerHTML=`<div class="row" style="justify-content:space-between;margin-bottom:8px"><b>加到手機主畫面</b><button class="btn sm" id="mClose">關閉</button></div>
+    <div style="font-size:14px;line-height:1.8">
+      <b>🍎 iPhone／iPad（Safari）</b><ol style="margin:4px 0 10px;padding-left:20px"><li>用 <b>Safari</b> 開啟本網址（LINE 內建瀏覽器無法安裝）</li><li>點下方工具列「分享」⬆</li><li>往下滑，點「加入主畫面」→「新增」</li></ol>
+      <b>🤖 Android（Chrome）</b><ol style="margin:4px 0 10px;padding-left:20px"><li>用 Chrome 開啟本網址</li><li>點右上角「⋮」</li><li>選「安裝應用程式」或「加到主畫面」</li></ol>
+      <div class="muted">安裝後從主畫面圖示開啟，即為全螢幕 APP，收訊不好時也能拍照、寫日誌。</div>
+    </div>`;
+  $("#mClose").onclick=closeModal; $("#modal").classList.add("on");
+}
+/** Netlify 會在頁面右下角插入 #nl-badge-frame 標章；偵測其存在與高度，讓底部選單避開 */
+function setupBadgeAvoid(){
+  const check=()=>{
+    const f=document.getElementById("nl-badge-frame");
+    const r=f?.getBoundingClientRect();
+    const show=!!(f && r.height>0 && getComputedStyle(f).display!=="none" && getComputedStyle(f).visibility!=="hidden");
+    document.body.classList.toggle("has-badge", show);
+    if(show) document.body.style.setProperty("--badge-h", Math.ceil(r.height)+"px");
+  };
+  new MutationObserver(check).observe(document.body,{childList:true,subtree:false,attributes:false});
+  window.addEventListener("resize",check);
+  check(); setTimeout(check,1500);   // 標章可能較晚載入
+}
+function setupOffline(){
+  const f=()=>{ $("#offlineBar").classList.toggle("hidden", navigator.onLine); updateSyncState(); if(navigator.onLine) pumpUpload(); };
+  window.addEventListener("online",f); window.addEventListener("offline",f); f();
+}
+async function registerSW(){
+  if(!("serviceWorker" in navigator) || !window.isSecureContext) return;
+  try{
+    const reg=await navigator.serviceWorker.register("sw.js"); pwa.reg=reg;
+    const showUpdate=()=>{ if(reg.waiting && navigator.serviceWorker.controller) $("#updateBar").classList.remove("hidden"); };
+    showUpdate();
+    reg.addEventListener("updatefound",()=>{ const w=reg.installing; w?.addEventListener("statechange",()=>{ if(w.state==="installed") showUpdate(); }); });
+    // 只有使用者按「立即更新」才重新載入（首次安裝的 clients.claim 不觸發重整）
+    navigator.serviceWorker.addEventListener("controllerchange",()=>{ if(pwa.updating){ pwa.updating=false; location.reload(); } });
+  }catch(e){ console.warn("Service Worker 註冊失敗", e); }
+}
+function applyUpdate(){
+  const busy=uploadStats().uploading+uploadStats().pending;
+  if(busy && !confirm(`還有 ${busy} 筆照片上傳中，更新後會自動續傳。要立即更新嗎？`)) return;
+  if(!pwa.reg?.waiting){ location.reload(); return; }
+  pwa.updating=true; pwa.reg.waiting.postMessage("SKIP_WAITING");
+}
+
+// ---------- 初始化 / 綁定 ----------
+function fillSelect(sel, arr, valFn=x=>x, txtFn=x=>x){ sel.innerHTML=arr.map(x=>`<option value="${esc(valFn(x))}">${esc(txtFn(x))}</option>`).join(""); }
+// ---------- 快速功能選單（浮動按鈕） ----------
+const isTouchDevice=()=>matchMedia("(pointer:coarse)").matches;
+const curProjectId=()=>$("#selProject").value;
+/** 更新選單內各項的狀態文字，以及浮動按鈕上的紅點（有上傳失敗，或今天有照片但日誌未核准） */
+function refreshQuick(){
+  if(!$("#fab")||!state.ready&&!state.photos.length) return;
+  const pid=curProjectId(), p=projById(pid), today=fmtDate(new Date()), log=findLog(pid,today), n=photosOf(pid,today).length, s=uploadStats();
+  $("#sheetProj").textContent=`｜${p.code} ${p.name}`;
+  $("#qaShootSub").textContent=isTouchDevice()?"開啟手機相機，自動帶入目前案件":"電腦版：模擬拍一張（帶入目前案件）";
+  $("#qaLogSub").textContent=!log?"今天還沒有日誌":log.status==="已核准"?`已核准（${log.reviewer}）`:`${log.status}・可繼續編輯`;
+  $("#qaRepSub").textContent=`今日照片 ${n} 張・A4 預覽後可列印／另存 PDF`;
+  const pend=s.pending+s.uploading;
+  $("#qaUpSub").textContent=s.failed?`⚠ ${s.failed} 筆失敗，點此重試`:pend?`上傳中／等待 ${pend} 筆${navigator.onLine?"":"（離線中）"}`:"全部已備份到 NAS 與雲端";
+  $("#fabDot").classList.toggle("hidden", !(s.failed || (n>0 && log?.status!=="已核准")));
+}
+function openSheet(){ refreshQuick(); document.body.classList.add("sheet-on"); }
+function closeSheet(){ document.body.classList.remove("sheet-on"); }
+function quickAction(act){
+  const pid=curProjectId(), today=fmtDate(new Date());
+  closeSheet();
+  if(act==="shoot"){
+    switchTab("camera");
+    if(isTouchDevice()) $("#fileInput").click();   // 必須在點擊事件中同步呼叫，手機才會開啟相機
+    else shoot();
+  } else if(act==="log"){
+    switchTab("log");
+    if($("#logProject").value!==pid || $("#logDate").value!==today){
+      $("#logProject").value=pid; $("#logDate").value=today;
+      $("#logDate").dispatchEvent(new Event("change"));   // 走原本流程：有未儲存變更會先確認
+    }
+  } else if(act==="report"){
+    switchTab("report"); $("#repProject").value=pid; $("#repDate").value=today; renderReport(); openPrintPreview();
+  } else if(act==="upload"){
+    switchTab("album"); state.albumMode="upload";
+    document.querySelectorAll("#albMode button").forEach(x=>x.classList.toggle("on",x.dataset.m==="upload"));
+    renderAlbum();
+    if(uploadStats().failed) retryFailed();
+  }
+}
+function setupQuick(){
+  $("#fab").onclick=openSheet;
+  $("#sheetMask").onclick=$("#sheetClose").onclick=closeSheet;
+  document.querySelectorAll("#sheet .sheet-item").forEach(b=>b.onclick=()=>quickAction(b.dataset.act));
+  document.addEventListener("keydown",e=>{ if(e.key==="Escape") closeSheet(); });
+  // 開啟對話框（照片、列印預覽）時隱藏浮動按鈕
+  new MutationObserver(()=>document.body.classList.toggle("modal-on",$("#modal").classList.contains("on")))
+    .observe($("#modal"),{attributes:true,attributeFilter:["class"]});
+  refreshQuick();
+}
+
+function switchTab(t){
+  document.querySelectorAll("main>section").forEach(s=>s.classList.toggle("hidden", s.id!=="tab-"+t));
+  document.querySelectorAll("#nav button").forEach(b=>b.classList.toggle("on", b.dataset.t===t));
+  if(t==="album") renderAlbum();
+  // 日誌：同一案件／日期時保留表單上未儲存的內容，只更新狀態（避免切換分頁就遺失輸入）
+  if(t==="log"){ if(lastLogKey===$("#logProject").value+"|"+$("#logDate").value) updateLogMeta(); else renderLogEditor(); renderLine(); }
+  if(t==="report") renderReport();
+  if(t==="camera") drawPreview();
+  if(t==="settings"){ renderStorage(); refreshInstallUI(); }
+  window.scrollTo(0,0);
+}
+async function renderStorage(){
+  const el=$("#storageInfo"), mb=b=>(b/1048576).toFixed(1)+" MB";
+  const bytes=state.photos.reduce((s,p)=>s+(p.rawUrl.length+p.wmUrl.length)*0.75,0);
+  const unsaved=state.photos.filter(p=>!p.saved).length;
+  let quota="";
+  try{ const e=await navigator.storage?.estimate?.(); if(e) quota=`<br>瀏覽器可用：已用 ${mb(e.usage)}／上限約 ${mb(e.quota)}`; }catch(_){}
+  el.innerHTML=`照片 <b>${state.photos.length}</b> 張（每張含原圖＋浮水印），約 ${mb(bytes)}${quota}
+    <br>持久儲存：${state.storagePersisted?"✅ 已啟用（不會被自動清除）":"⚠ 未授權（空間不足時瀏覽器可能清除，建議「加到主畫面」）"}
+    ${unsaved?`<br><span style="color:var(--err)">⚠ ${unsaved} 張尚未成功存到手機</span>`:""}`;
+}
+function loadSettingsForm(){
+  const s=state.settings; $("#setShooter").value=s.shooter; $("#setCompany").value=s.company; $("#setLogo").value=s.logoText;
+  $("#hdrLogo").textContent=s.logoText; $("#hdrLogo").style.fontSize=s.logoText.length>2?"10px":s.logoText.length>1?"13px":""; $("#setLineGroup").value=s.lineGroup; $("#setGps").value=s.gps; $("#setFail").value=s.fail;
+}
+async function init(){
+  const today=fmtDate(new Date());
+  $("#syncState").textContent="📱 載入照片中…";
+  for(const id of ["#selProject","#albProject","#logProject","#repProject"]) fillSelect($(id),PROJECTS,p=>p.id,p=>`${p.code} ${p.name}`);
+  fillSelect($("#selItem"),ITEMS); fillSelect($("#selStage"),STAGES);
+  fillSelect($("#setGps"),MOCK_POS,m=>m.key,m=>m.label);
+  for(const id of ["#albDate","#logDate","#repDate"]) $(id).value=today;
+  loadSettingsForm();
+
+  // 從手機本機資料庫載入照片；第一次使用才建立範例照片
+  let loaded=0, dbOk=true;
+  try{ loaded=await loadPhotos(); }
+  catch(e){ dbOk=false; console.error(e); toast("⚠ 無法使用手機儲存空間，照片將只暫存到關閉為止"); }
+  seedData(dbOk && loaded===0 && !localStorage.getItem("ecam.seeded"));
+  // 請求「持久儲存」，避免手機空間不足時被瀏覽器自動清除
+  navigator.storage?.persist?.().then(ok=>{ state.storagePersisted=ok; }).catch(()=>{});
+
+  document.querySelectorAll("#nav button").forEach(b=>b.onclick=()=>switchTab(b.dataset.t));
+  $("#btnLocate").onclick=locate;
+  $("#btnShutter").onclick=()=>shoot();
+  ["#selProject","#selItem","#selStage"].forEach(id=>$(id).onchange=drawPreview);
+  $("#inpNote").oninput=drawPreview;
+  $("#fileInput").onchange=e=>{
+    const f=e.target.files[0]; if(!f) return;
+    const img=new Image(); img.onload=()=>{ shoot({image:img}); URL.revokeObjectURL(img.src); }; img.onerror=()=>toast("無法讀取影像");
+    img.src=URL.createObjectURL(f); e.target.value="";
+  };
+  $("#albProject").onchange=$("#albDate").onchange=renderAlbum;
+  document.querySelectorAll("#albMode button").forEach(b=>b.onclick=()=>{ state.albumMode=b.dataset.m; document.querySelectorAll("#albMode button").forEach(x=>x.classList.toggle("on",x===b)); renderAlbum(); });
+  $("#logProject").onchange=$("#logDate").onchange=renderLogEditor;
+  // 切換案件／日期前，若有未儲存變更先確認
+  const onLogTarget=()=>{
+    const [pp,dd]=lastLogKey.split("|");
+    if(lastLogKey && isLogDirty(findLog(pp,dd)) && !confirm("目前日誌有未儲存的變更，切換後將捨棄，確定嗎？")){
+      $("#logProject").value=pp; $("#logDate").value=dd; return;
+    }
+    renderLogEditor();
+  };
+  $("#logProject").onchange=$("#logDate").onchange=onLogTarget;
+  ["#logWeather","#logManpower","#logEquip","#logDone","#logIssues"].forEach(id=>$(id).addEventListener("input",updateLogMeta));
+  $("#logWeather").addEventListener("change",updateLogMeta);
+  $("#btnSaveLog").onclick=()=>{ const l=saveLog($("#logProject").value,$("#logDate").value,readLogForm()); if(l){ toast(l.status==="待審核"?"已更新（仍待審核）":"日誌已儲存（草稿）"); updateLogMeta(); } };
+  $("#logFile").onchange=e=>{ const fs=[...e.target.files]; e.target.value=""; if(fs.length) addLogPhotos(fs); };
+  $("#btnGenLog").onclick=()=>{
+    const pid=$("#logProject").value, date=$("#logDate").value;
+    if(($("#logDone").value.trim()||$("#logIssues").value.trim()) && !confirm("「今日完成項目／異常與待處理」已有內容，要以 AI 結果覆蓋嗎？")) return;
+    const ai=aiSuggest(pid,date,$("#logWeather").value);
+    $("#logDone").value=ai.done; $("#logIssues").value=ai.issues; updateLogMeta();
+    toast("AI 已依照片填入，請確認後按「儲存日誌」");
+  };
+  $("#repProject").onchange=$("#repDate").onchange=renderReport;
+  $("#btnPdf").onclick=openPrintPreview;
+  window.addEventListener("resize",()=>{ if($("#pvPage")&&$("#modal").classList.contains("on")) drawPreviewPage($("#repProject").value,$("#repDate").value); });
+  $("#btnExport").onclick=exportPackage;
+  $("#btnSaveSet").onclick=()=>{
+    const s=state.settings; s.shooter=$("#setShooter").value.trim()||DEFAULT_SETTINGS.shooter; s.company=$("#setCompany").value.trim()||DEFAULT_SETTINGS.company;
+    s.logoText=$("#setLogo").value.trim()||DEFAULT_SETTINGS.logoText;
+    s.lineGroup=$("#setLineGroup").value.trim()||DEFAULT_SETTINGS.lineGroup; s.gps=$("#setGps").value; s.fail=Math.min(100,Math.max(0,Number($("#setFail").value)||0));
+    saveJSON("ecam.settings",s); loadSettingsForm(); toast("設定已儲存（之後拍的照片套用新浮水印）"); locate();
+  };
+  $("#btnReset").onclick=async()=>{
+    if(!confirm("確定清除手機內所有照片、日誌、LINE 紀錄與設定？\n此動作無法復原（NAS／雲端備份不受影響）。")) return;
+    try{ await dbClear(); }catch(e){ console.error(e); }
+    for(const k of ["ecam.settings","ecam.logs.v2","ecam.line.v2","ecam.seq","ecam.seeded"]) localStorage.removeItem(k);
+    location.reload();
+  };
+  $("#btnTest").onclick=()=>{
+    const r=runSelfTests(), pass=r.filter(x=>x.ok).length;
+    $("#testOut").innerHTML=`<div style="font-weight:700;margin-bottom:4px;color:${pass===r.length?"var(--ok)":"var(--err)"}">通過 ${pass}／${r.length}</div>`+
+      r.map(x=>`<div class="test-row">${x.ok?"✅":"❌"} ${esc(x.name)}${x.ok?"":`<br><span style="color:var(--err)">${esc(x.msg)}</span>`}</div>`).join("");
+  };
+  $("#modal").onclick=e=>{ if(e.target.id==="modal") closeModal(); };
+
+  // PWA
+  $("#btnInstall").onclick=$("#btnInstallTop").onclick=doInstall;
+  $("#btnInstallLater").onclick=()=>{ localStorage.setItem("ecam.installLater","1"); refreshInstallUI(); toast("之後可到「設定」安裝"); };
+  $("#btnUpdate").onclick=applyUpdate;
+  setupOffline(); setupBadgeAvoid(); registerSW(); refreshInstallUI(); setupQuick();
+  setInterval(refreshQuick, 3000);   // 紅點狀態定期更新
+
+  updateSyncState(); locate(); drawPreview();
+  // 主畫面捷徑：./?tab=log 直接開日誌
+  const tab=new URLSearchParams(location.search).get("tab");
+  if(["camera","album","log","report","settings"].includes(tab)) switchTab(tab);
+  state.ready=true;
+}
+window.addEventListener("DOMContentLoaded", init);
+// 供外部測試使用
+window.ECAM={state,PROJECTS,matchProject,distanceM,buildPath,parseManpower,aiSuggest,saveLog,validateLog,findLog,pushLine,approveLog,runSelfTests,exportPackage,dbGetAll,deletePhoto,photosOf,uploadStats};
+</script>
+</body>
+</html>
