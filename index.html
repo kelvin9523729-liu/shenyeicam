@@ -186,8 +186,14 @@
           </div>
           <button class="btn sm" id="btnLocate">重新定位</button>
         </div>
-        <label class="f">工程案件（可手動修改）</label>
-        <select id="selProject"></select>
+        <label class="f">工程案件（可直接輸入，或從清單選擇）</label>
+        <div class="row" style="flex-wrap:nowrap;gap:6px">
+          <input id="inpProject" list="projList" autocomplete="off" enterkeyhint="done" placeholder="輸入或選擇案件名稱" style="flex:1">
+          <button class="btn sm" id="btnProjEdit" title="編輯／新增案件">✏ 編輯</button>
+        </div>
+        <datalist id="projList"></datalist>
+        <input type="hidden" id="selProject">
+        <div class="muted" id="projHint" style="margin-top:4px;font-size:12px"></div>
         <div class="row" style="margin-top:4px">
           <div style="flex:1"><label class="f">工項</label><select id="selItem"></select></div>
           <div style="flex:1"><label class="f">階段</label><select id="selStage"></select></div>
@@ -338,12 +344,18 @@
  * 工程相機 APP 模型（單檔、全部假資料）
  * ============================================================ */
 
-// ---------- 假資料：工程案件 ----------
-const PROJECTS = [
+// ---------- 工程案件（範例預設值；使用者新增／修改後存在手機，重新開啟仍保留） ----------
+const DEFAULT_PROJECTS = [
   { id:"P001", code:"TP2601", name:"信義區A棟住宅新建工程", lat:25.0330, lng:121.5654, radius:300, address:"台北市信義區松仁路 100 號", owner:"王主任" },
   { id:"P002", code:"TP2602", name:"內湖科技園區廠辦增建", lat:25.0790, lng:121.5750, radius:400, address:"台北市內湖區瑞光路 500 號", owner:"林工程師" },
   { id:"P003", code:"NT2603", name:"板橋國小校舍耐震補強", lat:25.0143, lng:121.4628, radius:250, address:"新北市板橋區文化路一段 50 號", owner:"陳監工" },
 ];
+const PROJECTS = [];
+(function loadProjects(){
+  let list=null; try{ list=JSON.parse(localStorage.getItem("ecam.projects")); }catch(_){}
+  PROJECTS.push(...(Array.isArray(list)&&list.length ? list : structuredClone(DEFAULT_PROJECTS)));
+})();
+function saveProjects(){ saveJSON("ecam.projects", PROJECTS); }
 const ITEMS  = ["基礎開挖","鋼筋綁紮","模板組立","混凝土澆置","機電配管","外牆施作"];
 const STAGES = ["施工前","施工中","施工後"];
 // 模擬 GPS 位置（含一個不在任何案場內的位置）
@@ -399,7 +411,9 @@ function distanceM(lat1,lng1,lat2,lng2){
 /** 依座標比對案件：回傳 {project(在範圍內才有), nearest, dist} */
 function matchProject(lat,lng){
   let nearest=null, dist=Infinity;
-  for(const p of PROJECTS){ const d=distanceM(lat,lng,p.lat,p.lng); if(d<dist){dist=d;nearest=p;} }
+  for(const p of PROJECTS){ if(p.lat==null||p.lng==null) continue;   // 尚未設定案場位置的案件不參與比對
+    const d=distanceM(lat,lng,p.lat,p.lng); if(d<dist){dist=d;nearest=p;} }
+  if(!nearest) return { project:null, nearest:null, dist:Infinity };
   return { project: dist<=nearest.radius ? nearest : null, nearest, dist };
 }
 /** 自動分類路徑 */
@@ -580,32 +594,157 @@ let _rv=0;
 function refreshUploadViews(){ cancelAnimationFrame(_rv); _rv=requestAnimationFrame(()=>{ updateSyncState(); if(!$("#tab-album").classList.contains("hidden") && (state.albumMode==="upload"||state.albumMode==="grid")) renderAlbum(); }); }
 
 // ---------- GPS ----------
-function locate(){
+/** 定位；force=true（使用者按「重新定位」）時取消手動鎖定，改回 GPS 自動帶入 */
+function locate(force=false){
   const mode=state.settings.gps;
   $("#gpsProject").textContent="定位中…"; $("#gpsDot").style.background="#aaa";
   if(mode==="real" && navigator.geolocation){
     navigator.geolocation.getCurrentPosition(
-      pos=>applyGps({lat:pos.coords.latitude,lng:pos.coords.longitude,acc:Math.round(pos.coords.accuracy),source:"裝置 GPS"}),
-      err=>{ toast("無法取得 GPS（"+err.message+"），改用模擬位置"); const m=MOCK_POS[1]; applyGps({lat:m.lat,lng:m.lng,acc:8,source:"模擬（GPS 失敗備援）"}); },
+      pos=>applyGps({lat:pos.coords.latitude,lng:pos.coords.longitude,acc:Math.round(pos.coords.accuracy),source:"裝置 GPS"},force),
+      err=>{ toast("無法取得 GPS（"+err.message+"），改用模擬位置"); const m=MOCK_POS[1]; applyGps({lat:m.lat,lng:m.lng,acc:8,source:"模擬（GPS 失敗備援）"},force); },
       {enableHighAccuracy:true,timeout:6000});
   } else {
     const m=MOCK_POS.find(x=>x.key===mode)||MOCK_POS[1];
-    setTimeout(()=>applyGps({lat:m.lat,lng:m.lng,acc:6,source:"模擬"}),300);
+    setTimeout(()=>applyGps({lat:m.lat,lng:m.lng,acc:6,source:"模擬"},force),300);
   }
 }
-function applyGps(g){
+/** 套用定位結果。手動選定的案件會被記住，自動定位不覆蓋；按「重新定位」(force) 才改回 GPS 自動帶入 */
+function applyGps(g, force=false){
   state.gps=g;
   const m=matchProject(g.lat,g.lng);
-  if(m.project){
-    $("#selProject").value=m.project.id;
+  if(force) setProjectLock(null);
+  const lock=getProjectLock();
+  if(lock){
+    const p=projById(lock);
+    setCurrentProject(lock,true);
+    $("#gpsProject").textContent = m.project && m.project.id!==lock
+      ? `📌 手動選擇：${p.name}（GPS 位於「${m.project.name}」）`
+      : `📌 手動選擇：${p.name}`;
+    $("#gpsDot").style.background = m.project && m.project.id!==lock ? "var(--warn)" : "var(--ok)";
+  } else if(m.project){
+    setCurrentProject(m.project.id,false);
     $("#gpsProject").textContent=`✅ 已自動帶入：${m.project.name}`;
     $("#gpsDot").style.background="var(--ok)";
   } else {
-    $("#gpsProject").textContent=`⚠ 不在任何案場範圍內（最近：${m.nearest.name} ${(m.dist/1000).toFixed(2)} km）`;
+    $("#gpsProject").textContent = m.nearest
+      ? `⚠ 不在任何案場範圍內（最近：${m.nearest.name} ${(m.dist/1000).toFixed(2)} km）`
+      : "⚠ 不在任何案場範圍內";
     $("#gpsDot").style.background="var(--warn)";
   }
   $("#gpsInfo").textContent=`${g.source}｜${g.lat.toFixed(5)}, ${g.lng.toFixed(5)}｜±${g.acc}m`;
   drawPreview();
+}
+
+// ---------- 工程案件：手動輸入／選擇、記憶、編輯 ----------
+const projLabel = p => `${p.code} ${p.name}`;
+const getProjectLock = () => { const id=localStorage.getItem("ecam.projLock"); return id && projById(id) ? id : null; };
+function setProjectLock(id){ if(id) localStorage.setItem("ecam.projLock",id); else localStorage.removeItem("ecam.projLock"); }
+/** 設定目前案件並記住（下次開啟沿用）；manual=true 代表手動選擇，自動定位不會覆蓋 */
+function setCurrentProject(id, manual){
+  const p=projById(id); if(!p) return;
+  $("#selProject").value=id;
+  if(document.activeElement!==$("#inpProject")) $("#inpProject").value=projLabel(p);
+  localStorage.setItem("ecam.lastProject",id);
+  if(manual) setProjectLock(id);
+  $("#projHint").textContent = manual ? "📌 手動選擇，已記住（按「重新定位」可改回 GPS 自動帶入）" : "📍 依 GPS 自動帶入";
+  refreshQuick?.();
+}
+/** 依輸入文字找案件：完整「代碼 名稱」、名稱或代碼皆可（不分大小寫、忽略前後空白） */
+function findProjectByInput(text){
+  const t=String(text||"").trim().toLowerCase(); if(!t) return null;
+  return PROJECTS.find(p=>projLabel(p).toLowerCase()===t || p.name.toLowerCase()===t || p.code.toLowerCase()===t) || null;
+}
+function nextProjectCode(){
+  const yy=String(new Date().getFullYear()).slice(2);
+  let n=1; while(PROJECTS.some(p=>p.code===`SY${yy}${String(n).padStart(2,"0")}`)) n++;
+  return `SY${yy}${String(n).padStart(2,"0")}`;
+}
+/** 新增案件：案場中心預設為目前 GPS 位置，之後在附近拍照會自動帶入 */
+function createProject(data){
+  const p={ id:"U"+Date.now().toString(36), code:data.code||nextProjectCode(), name:data.name.trim(),
+    lat:data.lat??state.gps?.lat??null, lng:data.lng??state.gps?.lng??null, radius:Number(data.radius)||300,
+    address:data.address||"", owner:data.owner||"" };
+  PROJECTS.push(p); saveProjects(); refreshProjectLists(); return p;
+}
+const projectInUse = id => state.photos.some(p=>p.projectId===id) || state.logs.some(l=>l.projectId===id);
+/** 重建所有案件選單（拍照頁清單、相簿、日誌、報表），保留各自目前的選擇 */
+function refreshProjectLists(){
+  $("#projList").innerHTML=PROJECTS.map(p=>`<option value="${esc(projLabel(p))}"></option>`).join("");
+  for(const id of ["#albProject","#logProject","#repProject"]){
+    const sel=$(id), v=sel.value;
+    fillSelect(sel,PROJECTS,p=>p.id,projLabel);
+    sel.value=PROJECTS.some(p=>p.id===v)?v:PROJECTS[0]?.id;
+  }
+}
+/** 案件輸入框：聚焦時清空以顯示完整清單；選取或輸入完成後套用 */
+function setupProjectInput(){
+  const inp=$("#inpProject");
+  inp.addEventListener("focus",()=>{ const p=projById($("#selProject").value); inp.placeholder=p?projLabel(p):"輸入或選擇案件名稱"; inp.value=""; });
+  const restore=()=>{ const p=projById($("#selProject").value); inp.value=p?projLabel(p):""; inp.placeholder="輸入或選擇案件名稱"; };
+  const commit=()=>{
+    const val=inp.value.trim();
+    if(!val){ restore(); return; }
+    const hit=findProjectByInput(val);
+    if(hit){ setCurrentProject(hit.id,true); inp.value=projLabel(hit); inp.blur(); applyGpsText(); drawPreview(); toast(`已切換案件：${hit.name}`); return; }
+    const where=state.gps?`目前位置（${state.gps.lat.toFixed(5)}, ${state.gps.lng.toFixed(5)}）`:"（尚未定位，之後可在「編輯」設定）";
+    if(!confirm(`找不到「${val}」，要新增為新案件嗎？\n\n案場中心：${where}\n範圍：半徑 300 公尺\n之後在這附近拍照會自動帶入此案件。`)){ restore(); return; }
+    const p=createProject({name:val});
+    setCurrentProject(p.id,true); inp.value=projLabel(p); inp.blur(); applyGpsText(); drawPreview();
+    toast(`已新增案件 ${p.code}，可按「✏ 編輯」補上地址、工地主任`);
+  };
+  // 從清單點選時立即套用；手動輸入則在按 Enter 或離開欄位時套用
+  inp.addEventListener("input",()=>{ if(PROJECTS.some(p=>projLabel(p)===inp.value)) commit(); });
+  inp.addEventListener("keydown",e=>{ if(e.key==="Enter"){ e.preventDefault(); commit(); } });
+  inp.addEventListener("blur",()=>{ if(inp.value.trim() && projLabel(projById($("#selProject").value)||{code:"",name:""})!==inp.value) commit(); else restore(); });
+  $("#btnProjEdit").onclick=()=>openProjectEditor($("#selProject").value);
+}
+/** 重新整理 GPS 狀態列文字（不重新定位） */
+function applyGpsText(){ if(state.gps) applyGps(state.gps,false); }
+/** 案件編輯對話框：修改目前案件，或另存為新案件、刪除未使用的案件 */
+function openProjectEditor(id){
+  const p=projById(id)||{code:nextProjectCode(),name:"",address:"",owner:"",radius:300};
+  const isNew=!projById(id);
+  $("#modalBox").innerHTML=`<div class="row" style="justify-content:space-between;margin-bottom:6px"><b>${isNew?"新增案件":"編輯案件"}</b><button class="btn sm" id="peClose">關閉</button></div>
+    <label class="f">案件代碼（用於檔名與資料夾）</label><input id="peCode" value="${esc(p.code)}">
+    <label class="f">案件名稱</label><input id="peName" value="${esc(p.name)}">
+    <label class="f">工程地點</label><input id="peAddr" value="${esc(p.address)}">
+    <label class="f">工地主任（日誌審核人）</label><input id="peOwner" value="${esc(p.owner)}">
+    <label class="f">案場範圍半徑（公尺）</label><input id="peRadius" type="number" min="50" max="3000" value="${p.radius||300}">
+    <label style="display:flex;gap:6px;align-items:center;margin-top:10px;font-size:13px"><input type="checkbox" id="peHere" style="width:auto" ${isNew||p.lat==null?"checked":""} ${state.gps?"":"disabled"}>以目前 GPS 位置作為案場中心${p.lat!=null?`<span class="muted">（目前：${p.lat.toFixed(4)}, ${p.lng.toFixed(4)}）</span>`:""}</label>
+    <div class="row" style="margin-top:12px">
+      ${isNew?"":`<button class="btn" id="peDel" style="color:var(--err)">刪除</button><button class="btn" id="peSaveAs" style="flex:1">＋ 另存為新案件</button>`}
+      <button class="btn pri" id="peSave" style="flex:1">儲存</button>
+    </div>
+    <p class="muted" style="font-size:12px;margin:8px 0 0">修改後會記住在這支手機；已拍照片的浮水印不會改變。</p>`;
+  const read=()=>{
+    const d={ code:$("#peCode").value.trim(), name:$("#peName").value.trim(), address:$("#peAddr").value.trim(), owner:$("#peOwner").value.trim(),
+      radius:Math.min(3000,Math.max(50,Number($("#peRadius").value)||300)) };
+    if($("#peHere").checked && state.gps){ d.lat=state.gps.lat; d.lng=state.gps.lng; }
+    return d;
+  };
+  const check=(d,selfId)=>{
+    if(!d.name){ toast("請輸入案件名稱"); return false; }
+    if(!/^[A-Za-z0-9_-]{2,12}$/.test(d.code)){ toast("案件代碼請用 2～12 個英數字"); return false; }
+    if(PROJECTS.some(x=>x.id!==selfId && x.code.toLowerCase()===d.code.toLowerCase())){ toast(`代碼 ${d.code} 已被其他案件使用`); return false; }
+    return true;
+  };
+  const done=(np,msg)=>{ refreshProjectLists(); setCurrentProject(np.id,true); closeModal(); applyGpsText(); drawPreview(); toast(msg); };
+  $("#peClose").onclick=closeModal;
+  $("#peSave").onclick=()=>{
+    const d=read(); if(!check(d,isNew?null:id)) return;
+    if(isNew){ done(createProject(d),`已新增案件 ${d.code}`); return; }
+    Object.assign(p,d); saveProjects(); done(p,"案件資料已儲存");
+  };
+  $("#peSaveAs")&&($("#peSaveAs").onclick=()=>{ const d=read(); d.code=d.code===p.code?nextProjectCode():d.code; if(!check(d,null)) return; done(createProject(d),`已另存為新案件 ${d.code}`); });
+  $("#peDel")&&($("#peDel").onclick=()=>{
+    if(projectInUse(id)){ toast("此案件已有照片或日誌，不能刪除"); return; }
+    if(PROJECTS.length<=1){ toast("至少要保留一個案件"); return; }
+    if(!confirm(`確定刪除案件「${p.name}」？此動作無法復原。`)) return;
+    PROJECTS.splice(PROJECTS.indexOf(p),1); saveProjects();
+    if(getProjectLock()===id) setProjectLock(null);
+    const next=PROJECTS[0]; refreshProjectLists(); setCurrentProject(next.id,false); closeModal(); applyGpsText(); drawPreview(); toast("已刪除案件");
+  });
+  $("#modal").classList.add("on");
 }
 
 // ---------- 拍照頁 ----------
@@ -1012,6 +1151,21 @@ function runSelfTestsInner(){
     const a=buildReportHTML("P001",d,{ver:"raw",cols:3,photos:true,sign:true}), b=buildReportHTML("P001",d,{ver:"wm",cols:2,photos:false,sign:false});
     const raw=photosOf("P001",d)[0]?.rawUrl;
     return (a.includes("原圖")&&(!raw||a.includes(raw))&&a.includes("repeat(3,1fr)")&&!b.includes("<figure>")&&!b.includes("填表人")) || "選項未生效"; });
+  t("案件輸入：代碼、名稱、完整標籤皆可比對", ()=>{ const a=findProjectByInput("tp2601"), b=findProjectByInput(" 信義區A棟住宅新建工程 "), c=findProjectByInput("TP2601 信義區A棟住宅新建工程");
+    return (a?.id==="P001"&&b?.id==="P001"&&c?.id==="P001"&&findProjectByInput("不存在的案件")===null) || "比對錯誤"; });
+  t("新增案件：存入手機並可被 GPS 自動帶入", ()=>{
+    const n=PROJECTS.length, p=createProject({name:"測試案件XYZ",lat:24.1,lng:120.6,radius:200});
+    const saved=JSON.parse(localStorage.getItem("ecam.projects")).some(x=>x.id===p.id), hit=matchProject(24.1005,120.6005).project?.id===p.id;
+    PROJECTS.splice(PROJECTS.indexOf(p),1); saveProjects(); refreshProjectLists();
+    return (saved&&hit&&PROJECTS.length===n&&/^SY\d{4}$/.test(p.code)) || `saved=${saved} hit=${hit} code=${p.code}`; });
+  t("手動選擇會記住，自動定位不覆蓋", ()=>{
+    const keepLock=localStorage.getItem("ecam.projLock"), keepCur=$("#selProject").value, keepGps=state.gps;
+    setCurrentProject("P002",true); applyGps({lat:25.0335,lng:121.5650,acc:5,source:"測試"},false);
+    const kept=$("#selProject").value==="P002" && localStorage.getItem("ecam.projLock")==="P002";
+    applyGps({lat:25.0335,lng:121.5650,acc:5,source:"測試"},true);
+    const back=$("#selProject").value==="P001" && !localStorage.getItem("ecam.projLock");
+    if(keepLock) setProjectLock(keepLock); state.gps=keepGps; setCurrentProject(keepCur,!!keepLock); if(keepGps) applyGps(keepGps,false);
+    return (kept&&back) || `kept=${kept} back=${back}`; });
   t("HTML 跳脫（避免備註注入）", ()=>esc(`<img src=x onerror=alert(1)>`)==="&lt;img src=x onerror=alert(1)&gt;" || "未跳脫");
   t("上傳統計數量 = 照片數 × 2", ()=>{ const s=uploadStats(); return (s.done+s.pending+s.uploading+s.failed===state.photos.length*2) || JSON.stringify(s); });
   t("報表：可產生並含照片", ()=>{ $("#repProject").value="P001"; $("#repDate").value=fmtDate(new Date()); renderReport(); return $("#printArea").querySelectorAll(".pics img").length===photosOf("P001",fmtDate(new Date())).length || "照片數不符"; });
@@ -1168,7 +1322,10 @@ function loadSettingsForm(){
 async function init(){
   const today=fmtDate(new Date());
   $("#syncState").textContent="📱 載入照片中…";
-  for(const id of ["#selProject","#albProject","#logProject","#repProject"]) fillSelect($(id),PROJECTS,p=>p.id,p=>`${p.code} ${p.name}`);
+  refreshProjectLists();
+  // 先套用上次的案件（手動鎖定優先，其次上次使用），定位完成後再依規則更新
+  { const lock=getProjectLock(), last=localStorage.getItem("ecam.lastProject");
+    setCurrentProject(lock || (projById(last)?last:PROJECTS[0].id), !!lock); }
   fillSelect($("#selItem"),ITEMS); fillSelect($("#selStage"),STAGES);
   fillSelect($("#setGps"),MOCK_POS,m=>m.key,m=>m.label);
   for(const id of ["#albDate","#logDate","#repDate"]) $(id).value=today;
@@ -1183,9 +1340,10 @@ async function init(){
   navigator.storage?.persist?.().then(ok=>{ state.storagePersisted=ok; }).catch(()=>{});
 
   document.querySelectorAll("#nav button").forEach(b=>b.onclick=()=>switchTab(b.dataset.t));
-  $("#btnLocate").onclick=locate;
+  $("#btnLocate").onclick=()=>{ locate(true); toast("重新定位：改回依 GPS 自動帶入案件"); };
   $("#btnShutter").onclick=()=>shoot();
-  ["#selProject","#selItem","#selStage"].forEach(id=>$(id).onchange=drawPreview);
+  ["#selItem","#selStage"].forEach(id=>$(id).onchange=drawPreview);
+  setupProjectInput();
   $("#inpNote").oninput=drawPreview;
   $("#fileInput").onchange=e=>{
     const f=e.target.files[0]; if(!f) return;
